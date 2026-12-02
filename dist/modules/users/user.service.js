@@ -1,0 +1,260 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+const promises_1 = require("node:stream/promises");
+const user_repository_1 = require("../../DB/repositories/user.repository");
+const success_response_1 = require("../../common/utils/success.response");
+const globalErrorHandling_1 = require("../../common/utils/globalErrorHandling");
+const encryption_1 = require("../../common/security/encryption");
+const hash_1 = require("../../common/security/hash");
+const user_enum_1 = require("../../common/enum/user.enum");
+const s3_service_1 = require("../../common/service/s3.service");
+class UserService {
+    _userRepo = new user_repository_1.UserRepository();
+    getProfile = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const userObj = req.user.toObject();
+        if (userObj.phone) {
+            userObj.phone = (0, encryption_1.Decrypt)(userObj.phone);
+        }
+        return {
+            statusCode: 200,
+            data: { user: userObj }
+        };
+    });
+    updateProfile = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const updateData = { ...req.body };
+        if (updateData.phone) {
+            updateData.phone = (0, encryption_1.Encrypt)(updateData.phone);
+        }
+        const user = await this._userRepo.findOneAndUpdate({
+            filter: { _id: req.user._id },
+            update: updateData,
+            options: { new: true }
+        });
+        return {
+            message: "Profile updated successfully",
+            statusCode: 200,
+            data: { user }
+        };
+    });
+    updatePassword = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const { oldPassword, newPassword } = req.body;
+        const isMatch = await (0, hash_1.CompareHash)(oldPassword, req.user.password);
+        if (!isMatch) {
+            throw new globalErrorHandling_1.AppError("Old password is incorrect", 400);
+        }
+        const hashedPassword = await (0, hash_1.GenerateHash)(newPassword);
+        await this._userRepo.updateOne({
+            filter: { _id: req.user._id },
+            update: {
+                password: hashedPassword,
+                changeCredentialsAt: new Date()
+            }
+        });
+        return {
+            message: "Password updated successfully",
+            statusCode: 200
+        };
+    });
+    saveFcmToken = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const { fcmToken } = req.body;
+        await this._userRepo.updateOne({
+            filter: { _id: req.user._id },
+            update: { fcmToken }
+        });
+        return {
+            message: "FCM token saved successfully",
+            statusCode: 200
+        };
+    });
+    uploadProfileImage = (0, success_response_1.successResponse)(async (req, res, next) => {
+        if (!req.file) {
+            throw new globalErrorHandling_1.AppError("File is required", 400);
+        }
+        const oldImage = req.user.profileImage;
+        const Key = await (0, s3_service_1.uploadFile)({
+            file: req.file,
+            path: `users/${req.user._id}`
+        });
+        await this._userRepo.updateOne({
+            filter: { _id: req.user._id },
+            update: {
+                profileImage: Key,
+                ...(oldImage ? { tempProfileImage: oldImage } : {})
+            }
+        });
+        if (oldImage) {
+            await (0, s3_service_1.deleteFile)({ Key: oldImage });
+        }
+        return {
+            message: "Profile image uploaded successfully",
+            statusCode: 200,
+            data: { Key }
+        };
+    });
+    uploadLargeMedia = (0, success_response_1.successResponse)(async (req, res, next) => {
+        if (!req.file) {
+            throw new globalErrorHandling_1.AppError("File is required", 400);
+        }
+        const Key = await (0, s3_service_1.uploadLargeFile)({
+            file: req.file,
+            path: `users/${req.user._id}/large`
+        });
+        return {
+            message: "Large file uploaded successfully",
+            statusCode: 200,
+            data: { Key }
+        };
+    });
+    uploadProfileImagePresigned = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const { originalname, ContentType } = req.body;
+        const { url, Key } = await (0, s3_service_1.createUploadFilePresignedUrl)({
+            originalname,
+            ContentType,
+            path: `users/${req.user._id}`
+        });
+        await this._userRepo.updateOne({
+            filter: { _id: req.user._id },
+            update: {
+                profileImage: Key,
+                ...(req.user.profileImage ? { tempProfileImage: req.user.profileImage } : {})
+            }
+        });
+        return {
+            message: "Presigned upload URL generated",
+            statusCode: 200,
+            data: { url, Key }
+        };
+    });
+    uploadCoverImages = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const files = req.files;
+        if (!files?.length) {
+            throw new globalErrorHandling_1.AppError("Cover images are required", 400);
+        }
+        const urls = await (0, s3_service_1.uploadFiles)({
+            files,
+            path: `users/${req.user._id}/covers`
+        });
+        await this._userRepo.updateOne({
+            filter: { _id: req.user._id },
+            update: { coverImages: urls }
+        });
+        return {
+            message: "Cover images uploaded successfully",
+            statusCode: 200,
+            data: { urls }
+        };
+    });
+    getFileStream = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const { downloadName } = req.query;
+        const rawPath = req.params.path;
+        const Key = Array.isArray(rawPath) ? rawPath.join("/") : rawPath;
+        if (!Key) {
+            throw new globalErrorHandling_1.AppError("File key is required", 400);
+        }
+        const response = await (0, s3_service_1.getFile)({ Key });
+        if (!response.Body) {
+            throw new globalErrorHandling_1.AppError("File not found", 404);
+        }
+        res.setHeader("Content-Type", response.ContentType || "application/octet-stream");
+        if (downloadName) {
+            res.setHeader("Content-Disposition", `attachment; filename="${downloadName}"`);
+        }
+        await (0, promises_1.pipeline)(response.Body, res);
+    });
+    getFilePresigned = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const { Key, downloadName } = req.query;
+        if (!Key) {
+            throw new globalErrorHandling_1.AppError("Key query parameter is required", 400);
+        }
+        const url = await (0, s3_service_1.createGetFilePresignedUrl)({
+            Key,
+            downloadName
+        });
+        return {
+            statusCode: 200,
+            data: { url }
+        };
+    });
+    getFilesList = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const { path = `users/${req.user._id}` } = req.query;
+        const result = await (0, s3_service_1.listFiles)({ path });
+        return {
+            statusCode: 200,
+            data: { files: result.Contents }
+        };
+    });
+    deleteSingleFile = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const { Key } = req.query;
+        if (!Key) {
+            throw new globalErrorHandling_1.AppError("Key query parameter is required", 400);
+        }
+        await (0, s3_service_1.deleteFile)({ Key });
+        return {
+            message: "File deleted successfully",
+            statusCode: 200
+        };
+    });
+    deleteMultipleFiles = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const { urls, Quiet } = req.body;
+        await (0, s3_service_1.deleteFiles)({ urls, Quiet });
+        return {
+            message: "Files deleted successfully",
+            statusCode: 200
+        };
+    });
+    deleteFolder = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const { path = `users/${req.user._id}` } = req.query;
+        await (0, s3_service_1.deleteFolderByPrefix)({ path });
+        return {
+            message: "Folder deleted successfully",
+            statusCode: 200
+        };
+    });
+    freezeAccount = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const { userId } = req.params;
+        if (userId && userId !== req.user._id.toString() && req.user.role !== user_enum_1.RoleEnum.admin) {
+            throw new globalErrorHandling_1.AppError("Not authorized to freeze this account", 403);
+        }
+        const targetId = userId || req.user._id;
+        const user = await this._userRepo.findOneAndUpdate({
+            filter: { _id: targetId },
+            update: {
+                deletedAt: new Date(),
+                deletedBy: req.user._id,
+                changeCredentialsAt: new Date(),
+                $unset: { restoredAt: "", restoredBy: "" }
+            }
+        });
+        if (!user) {
+            throw new globalErrorHandling_1.AppError("User not found", 404);
+        }
+        return {
+            message: "Account frozen successfully",
+            statusCode: 200
+        };
+    });
+    restoreAccount = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const { userId } = req.params;
+        const user = await this._userRepo.findOneAndUpdate({
+            filter: {
+                _id: userId,
+                paranoid: false,
+                deletedAt: { $exists: true }
+            },
+            update: {
+                restoredAt: new Date(),
+                restoredBy: req.user._id,
+                $unset: { deletedAt: "", deletedBy: "" }
+            }
+        });
+        if (!user) {
+            throw new globalErrorHandling_1.AppError("Frozen account not found", 404);
+        }
+        return {
+            message: "Account restored successfully",
+            statusCode: 200,
+            data: { user }
+        };
+    });
+}
+exports.default = new UserService();

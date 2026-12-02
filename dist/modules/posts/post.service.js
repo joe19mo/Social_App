@@ -1,0 +1,185 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+const mongoose_1 = require("mongoose");
+const uuid_1 = require("uuid");
+const post_repository_1 = require("../../DB/repositories/post.repository");
+const user_repository_1 = require("../../DB/repositories/user.repository");
+const success_response_1 = require("../../common/utils/success.response");
+const globalErrorHandling_1 = require("../../common/utils/globalErrorHandling");
+const s3_service_1 = require("../../common/service/s3.service");
+const post_avaliability_1 = require("./post.avaliability");
+const email_event_1 = require("../../common/events/email.event");
+const event_enum_1 = require("../../common/enum/event.enum");
+class POstService {
+    _postRepo = new post_repository_1.PostRepository();
+    _userRepo = new user_repository_1.UserRepository();
+    createPost = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const { content, allowComment, availability, tags } = req.body;
+        let taggedUsersTokens = [];
+        if (tags?.length) {
+            const users = await this._userRepo.find({
+                filter: { _id: { $in: tags.map((id) => new mongoose_1.Types.ObjectId(id)) } }
+            });
+            if (users.length !== tags.length) {
+                throw new globalErrorHandling_1.AppError("One or more tagged users do not exist", 404);
+            }
+            taggedUsersTokens = users
+                .filter((u) => u._id.toString() !== req.user._id.toString() && Boolean(u.fcmToken))
+                .map((u) => u.fcmToken);
+        }
+        const folderId = (0, uuid_1.v4)();
+        const files = req.files || [];
+        let attachments = [];
+        if (files.length) {
+            attachments = await (0, s3_service_1.uploadFiles)({
+                files,
+                path: `users/${req.user._id}/posts/${folderId}`
+            });
+        }
+        try {
+            const post = await this._postRepo.create({
+                content,
+                attachments,
+                folderId,
+                createdBy: req.user._id,
+                allowComment,
+                availability,
+                tags: tags?.map((id) => new mongoose_1.Types.ObjectId(id))
+            });
+            if (taggedUsersTokens.length) {
+                email_event_1.eventEmitter.emit(event_enum_1.EventEnum.sendNotification, {
+                    tokens: taggedUsersTokens,
+                    title: "New Mention",
+                    body: `${req.user.fName} ${req.user.lName} tagged you in a post`,
+                    data: { postId: post._id.toString() }
+                });
+            }
+            return {
+                message: "Post created successfully",
+                statusCode: 201,
+                data: { post }
+            };
+        }
+        catch (error) {
+            if (attachments.length) {
+                await (0, s3_service_1.deleteFiles)({ urls: attachments });
+            }
+            throw error;
+        }
+    });
+    updatePost = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const { postId } = req.params;
+        const { content, allowComment, availability, removedAttachments = [], tags = [], removedTags = [] } = req.body;
+        const post = await this._postRepo.findOne({
+            filter: {
+                _id: postId,
+                createdBy: req.user._id
+            }
+        });
+        if (!post) {
+            throw new globalErrorHandling_1.AppError("Post not found or unauthorized", 404);
+        }
+        if (tags.length) {
+            const users = await this._userRepo.find({
+                filter: { _id: { $in: tags.map((id) => new mongoose_1.Types.ObjectId(id)) } }
+            });
+            if (users.length !== tags.length) {
+                throw new globalErrorHandling_1.AppError("One or more tagged users do not exist", 404);
+            }
+        }
+        const files = req.files || [];
+        let uploadedAttachments = [];
+        if (files.length) {
+            uploadedAttachments = await (0, s3_service_1.uploadFiles)({
+                files,
+                path: `users/${req.user._id}/posts/${post.folderId}`
+            });
+        }
+        const currentAttachments = (post.attachments || []).filter((item) => !removedAttachments.includes(item));
+        const finalAttachments = [...currentAttachments, ...uploadedAttachments];
+        const currentTagIds = (post.tags || [])
+            .map((id) => id.toString())
+            .filter((id) => !removedTags.includes(id));
+        const mergedTagIds = [...new Set([...currentTagIds, ...tags])].map((id) => new mongoose_1.Types.ObjectId(id));
+        const nextContent = content !== undefined ? content : post.content;
+        if (!nextContent && finalAttachments.length === 0) {
+            if (uploadedAttachments.length) {
+                await (0, s3_service_1.deleteFiles)({ urls: uploadedAttachments });
+            }
+            throw new globalErrorHandling_1.AppError("Post cannot be empty without content or attachments", 400);
+        }
+        const updatedPost = await this._postRepo.findOneAndUpdate({
+            filter: { _id: post._id },
+            update: {
+                ...(content !== undefined ? { content } : {}),
+                ...(allowComment !== undefined ? { allowComment } : {}),
+                ...(availability !== undefined ? { availability } : {}),
+                attachments: finalAttachments,
+                tags: mergedTagIds
+            },
+            options: { new: true }
+        });
+        if (removedAttachments.length) {
+            await (0, s3_service_1.deleteFiles)({ urls: removedAttachments });
+        }
+        return {
+            message: "Post updated successfully",
+            statusCode: 200,
+            data: { post: updatedPost }
+        };
+    });
+    getPosts = (0, success_response_1.successResponse)(async (req, res, next) => {
+        let { page = 1, limit = 2 } = req.query;
+        const { data, meta } = await this._postRepo.paginate({
+            limit,
+            page,
+            search: {
+                $or: [...(0, post_avaliability_1.PostAvailability)(req)]
+            }
+        });
+        return {
+            meta,
+            data,
+            statusCode: 200
+        };
+    });
+    likePost = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const { postId } = req.params;
+        const { flag } = req.query;
+        let updateQuery = {
+            $addToSet: { likes: req.user._id }
+        };
+        if (flag == "disLike") {
+            updateQuery = {
+                $pull: { likes: req.user._id }
+            };
+        }
+        const post = await this._postRepo.findOneAndUpdate({
+            filter: {
+                _id: postId,
+                $or: [...(0, post_avaliability_1.PostAvailability)(req)]
+            },
+            update: updateQuery,
+            options: { new: true }
+        });
+        if (!post) {
+            throw new globalErrorHandling_1.AppError("Post not found or unauthorized", 404);
+        }
+        if (flag !== "disLike" && post.createdBy.toString() !== req.user._id.toString()) {
+            const owner = await this._userRepo.findById({ id: post.createdBy });
+            if (owner?.fcmToken) {
+                email_event_1.eventEmitter.emit(event_enum_1.EventEnum.sendNotification, {
+                    token: owner.fcmToken,
+                    title: "New Like",
+                    body: `${req.user.fName} ${req.user.lName} liked your post`,
+                    data: { postId: post._id.toString() }
+                });
+            }
+        }
+        return {
+            statusCode: 200,
+            data: { post }
+        };
+    });
+}
+exports.default = new POstService();
