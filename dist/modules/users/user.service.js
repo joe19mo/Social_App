@@ -1,23 +1,112 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 const promises_1 = require("node:stream/promises");
+const mongoose_1 = require("mongoose");
 const user_repository_1 = require("../../DB/repositories/user.repository");
+const post_repository_1 = require("../../DB/repositories/post.repository");
 const success_response_1 = require("../../common/utils/success.response");
 const globalErrorHandling_1 = require("../../common/utils/globalErrorHandling");
 const encryption_1 = require("../../common/security/encryption");
 const hash_1 = require("../../common/security/hash");
 const user_enum_1 = require("../../common/enum/user.enum");
+const post_avaliability_1 = require("../posts/post.avaliability");
+const email_event_1 = require("../../common/events/email.event");
+const event_enum_1 = require("../../common/enum/event.enum");
+const notification_enum_1 = require("../../common/enum/notification.enum");
 const s3_service_1 = require("../../common/service/s3.service");
 class UserService {
     _userRepo = new user_repository_1.UserRepository();
+    _postRepo = new post_repository_1.PostRepository();
     getProfile = (0, success_response_1.successResponse)(async (req, res, next) => {
         const userObj = req.user.toObject();
-        if (userObj.phone) {
+        delete userObj.password;
+        delete userObj.otp;
+        if (typeof userObj.phone === "string") {
             userObj.phone = (0, encryption_1.Decrypt)(userObj.phone);
         }
         return {
             statusCode: 200,
             data: { user: userObj }
+        };
+    });
+    getPublicProfile = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const { userId } = req.params;
+        const user = await this._userRepo.findOne({
+            filter: { _id: userId },
+            select: "fName lName userName gender profileImage coverImages friends createdAt",
+            options: {
+                populate: [{ path: "friends", select: "fName lName userName profileImage" }]
+            }
+        });
+        if (!user) {
+            throw new globalErrorHandling_1.AppError("User not found", 404);
+        }
+        const posts = await this._postRepo.find({
+            filter: {
+                createdBy: user._id,
+                $or: [...(0, post_avaliability_1.PostAvailability)(req)]
+            },
+            options: {
+                sort: { createdAt: -1 }
+            }
+        });
+        return {
+            statusCode: 200,
+            data: { user, posts }
+        };
+    });
+    toggleFriend = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const { userId } = req.params;
+        if (userId === req.user._id.toString()) {
+            throw new globalErrorHandling_1.AppError("You cannot add yourself as a friend", 400);
+        }
+        const targetUser = await this._userRepo.findOne({
+            filter: { _id: userId }
+        });
+        if (!targetUser) {
+            throw new globalErrorHandling_1.AppError("Target user not found", 404);
+        }
+        const isAlreadyFriend = (req.user.friends || []).some((friendId) => friendId.toString() === userId);
+        const targetObjectId = new mongoose_1.Types.ObjectId(userId);
+        if (isAlreadyFriend) {
+            await Promise.all([
+                this._userRepo.updateOne({
+                    filter: { _id: req.user._id },
+                    update: { $pull: { friends: targetObjectId } }
+                }),
+                this._userRepo.updateOne({
+                    filter: { _id: targetObjectId },
+                    update: { $pull: { friends: req.user._id } }
+                })
+            ]);
+            return {
+                message: "Friend removed successfully",
+                statusCode: 200
+            };
+        }
+        await Promise.all([
+            this._userRepo.updateOne({
+                filter: { _id: req.user._id },
+                update: { $addToSet: { friends: targetObjectId } }
+            }),
+            this._userRepo.updateOne({
+                filter: { _id: targetObjectId },
+                update: { $addToSet: { friends: req.user._id } }
+            })
+        ]);
+        email_event_1.eventEmitter.emit(event_enum_1.EventEnum.sendNotification, {
+            recipient_id: targetUser._id,
+            sender_id: req.user._id,
+            type: notification_enum_1.NotificationTypeEnum.friend,
+            target_id: req.user._id,
+            token: targetUser.fcmToken,
+            title: "New Friend",
+            body: `${req.user.fName} ${req.user.lName} added you as a friend`,
+            data: { userId: req.user._id.toString() }
+        });
+        return {
+            message: "Friend added successfully",
+            statusCode: 200
         };
     });
     updateProfile = (0, success_response_1.successResponse)(async (req, res, next) => {

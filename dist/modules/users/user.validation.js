@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.fcmTokenSchema = exports.restoreAccountSchema = exports.freezeAccountSchema = exports.deleteFilesSchema = exports.presignedUrlSchema = exports.coverImagesSchema = exports.profileImageSchema = exports.updatePasswordSchema = exports.updateProfileSchema = void 0;
+exports.userIdParamSchema = exports.fcmTokenSchema = exports.restoreAccountSchema = exports.freezeAccountSchema = exports.deleteFilesSchema = exports.presignedUrlSchema = exports.coverImagesSchema = exports.profileImageSchema = exports.updatePasswordSchema = exports.updateProfileSchema = void 0;
 const zod_1 = require("zod");
 const validation_1 = require("../../common/middleware/validation");
 const user_enum_1 = require("../../common/enum/user.enum");
@@ -62,5 +62,10 @@ exports.restoreAccountSchema = {
 exports.fcmTokenSchema = {
     body: zod_1.z.strictObject({
         fcmToken: zod_1.z.string().min(1)
+    })
+};
+exports.userIdParamSchema = {
+    params: zod_1.z.strictObject({
+        userId: validation_1.generalRules.id
     })
 };

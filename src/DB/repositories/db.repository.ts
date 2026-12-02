@@ -111,6 +111,18 @@ export abstract class DBRepository<TDocument> {
         return this.model.updateOne(filter, update, options);
     }
 
+    async updateMany({
+        filter,
+        update,
+        options
+    }: {
+        filter: FilterWithParanoid<TDocument>;
+        update: UpdateQuery<TDocument>;
+        options?: MongooseUpdateQueryOptions<TDocument>;
+    }): Promise<UpdateWriteOpResult> {
+        return this.model.updateMany(filter, update, options);
+    }
+
     async findOneAndUpdate({
         filter,
         update,

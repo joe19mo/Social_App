@@ -70,3 +70,9 @@ export const fcmTokenSchema = {
         fcmToken: z.string().min(1)
     })
 };
+
+export const userIdParamSchema = {
+    params: z.strictObject({
+        userId: generalRules.id
+    })
+};

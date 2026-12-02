@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from "uuid";
 import { PostRepository } from "../../DB/repositories/post.repository";
 import { UserRepository } from "../../DB/repositories/user.repository";
 import { CommentRepository } from "../../DB/repositories/comment.repository";
+import { NotificationRepository } from "../../DB/repositories/notification.repository";
 import type { IPost } from "../../DB/models/post.model";
 import { successResponse } from "../../common/utils/success.response";
 import { AppError } from "../../common/utils/globalErrorHandling";
@@ -11,11 +12,13 @@ import { deleteFiles, uploadFiles } from "../../common/service/s3.service";
 import { PostAvailability } from "./post.avaliability";
 import { eventEmitter } from "../../common/events/email.event";
 import { EventEnum } from "../../common/enum/event.enum";
+import { NotificationTypeEnum } from "../../common/enum/notification.enum";
 
 class POstService {
     private _postRepo = new PostRepository();
     private _userRepo = new UserRepository();
     private _commentRepo = new CommentRepository();
+    private _notificationRepo = new NotificationRepository();
 
     createPost = successResponse(async (req: Request, res: Response, next: NextFunction) => {
         const { content, allowComment, availability, tags } = req.body as {
@@ -25,6 +28,7 @@ class POstService {
             tags?: string[];
         };
 
+        let taggedRecipientIds: Types.ObjectId[] = [];
         let taggedUsersTokens: string[] = [];
         if (tags?.length) {
             const users = await this._userRepo.find({
@@ -33,8 +37,10 @@ class POstService {
             if (users.length !== tags.length) {
                 throw new AppError("One or more tagged users do not exist", 404);
             }
-            taggedUsersTokens = users
-                .filter((u) => u._id.toString() !== req.user._id.toString() && Boolean(u.fcmToken))
+            const otherUsers = users.filter((u) => u._id.toString() !== req.user._id.toString());
+            taggedRecipientIds = otherUsers.map((u) => u._id);
+            taggedUsersTokens = otherUsers
+                .filter((u) => Boolean(u.fcmToken))
                 .map((u) => u.fcmToken as string);
         }
 
@@ -60,8 +66,12 @@ class POstService {
                 tags: tags?.map((id) => new Types.ObjectId(id))
             });
 
-            if (taggedUsersTokens.length) {
+            if (taggedRecipientIds.length) {
                 eventEmitter.emit(EventEnum.sendNotification, {
+                    recipient_ids: taggedRecipientIds,
+                    sender_id: req.user._id,
+                    type: NotificationTypeEnum.mention,
+                    target_id: post._id,
                     tokens: taggedUsersTokens,
                     title: "New Mention",
                     body: `${req.user.fName} ${req.user.lName} tagged you in a post`,
@@ -287,6 +297,11 @@ class POstService {
             });
         }
 
+        const commentIds = postComments.map((comment) => comment._id);
+        await this._notificationRepo.deleteMany({
+            filter: { target_id: { $in: [post._id, ...commentIds] } }
+        });
+
         await this._postRepo.findOneAndDelete({
             filter: { _id: post._id }
         });
@@ -326,14 +341,16 @@ class POstService {
 
         if (flag !== "disLike" && post.createdBy.toString() !== req.user._id.toString()) {
             const owner = await this._userRepo.findById({ id: post.createdBy });
-            if (owner?.fcmToken) {
-                eventEmitter.emit(EventEnum.sendNotification, {
-                    token: owner.fcmToken,
-                    title: "New Like",
-                    body: `${req.user.fName} ${req.user.lName} liked your post`,
-                    data: { postId: post._id.toString() }
-                });
-            }
+            eventEmitter.emit(EventEnum.sendNotification, {
+                recipient_id: post.createdBy,
+                sender_id: req.user._id,
+                type: NotificationTypeEnum.like,
+                target_id: post._id,
+                token: owner?.fcmToken,
+                title: "New Like",
+                body: `${req.user.fName} ${req.user.lName} liked your post`,
+                data: { postId: post._id.toString() }
+            });
         }
 
         return {

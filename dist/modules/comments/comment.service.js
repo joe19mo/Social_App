@@ -5,6 +5,7 @@ const uuid_1 = require("uuid");
 const comment_repository_1 = require("../../DB/repositories/comment.repository");
 const post_repository_1 = require("../../DB/repositories/post.repository");
 const user_repository_1 = require("../../DB/repositories/user.repository");
+const notification_repository_1 = require("../../DB/repositories/notification.repository");
 const success_response_1 = require("../../common/utils/success.response");
 const globalErrorHandling_1 = require("../../common/utils/globalErrorHandling");
 const post_enum_1 = require("../../common/enum/post.enum");
@@ -12,10 +13,12 @@ const post_avaliability_1 = require("../posts/post.avaliability");
 const s3_service_1 = require("../../common/service/s3.service");
 const email_event_1 = require("../../common/events/email.event");
 const event_enum_1 = require("../../common/enum/event.enum");
+const notification_enum_1 = require("../../common/enum/notification.enum");
 class CommentService {
     _commentRepo = new comment_repository_1.CommentRepository();
     _postRepo = new post_repository_1.PostRepository();
     _userRepo = new user_repository_1.UserRepository();
+    _notificationRepo = new notification_repository_1.NotificationRepository();
     createComment = (0, success_response_1.successResponse)(async (req, res, next) => {
         const { postId } = req.params;
         const { content, commentId, tags } = req.body;
@@ -31,6 +34,7 @@ class CommentService {
         if (post.allowComment === post_enum_1.AllowEnum.deny) {
             throw new globalErrorHandling_1.AppError("Comments are disabled for this post", 403);
         }
+        let parentCommentAuthorId;
         if (commentId) {
             const parentComment = await this._commentRepo.findOne({
                 filter: { _id: commentId, postId: post._id }
@@ -38,7 +42,9 @@ class CommentService {
             if (!parentComment) {
                 throw new globalErrorHandling_1.AppError("Parent comment not found on this post", 404);
             }
+            parentCommentAuthorId = parentComment.createdBy;
         }
+        let taggedRecipientIds = [];
         let taggedUsersTokens = [];
         if (tags?.length) {
             const users = await this._userRepo.find({
@@ -47,8 +53,10 @@ class CommentService {
             if (users.length !== tags.length) {
                 throw new globalErrorHandling_1.AppError("One or more tagged users do not exist", 404);
             }
-            taggedUsersTokens = users
-                .filter((u) => u._id.toString() !== req.user._id.toString() && Boolean(u.fcmToken))
+            const otherUsers = users.filter((u) => u._id.toString() !== req.user._id.toString());
+            taggedRecipientIds = otherUsers.map((u) => u._id);
+            taggedUsersTokens = otherUsers
+                .filter((u) => Boolean(u.fcmToken))
                 .map((u) => u.fcmToken);
         }
         const folderId = (0, uuid_1.v4)();
@@ -70,19 +78,38 @@ class CommentService {
                 ...(commentId ? { commentId: new mongoose_1.Types.ObjectId(commentId) } : {}),
                 tags: tags?.map((id) => new mongoose_1.Types.ObjectId(id))
             });
-            if (post.createdBy.toString() !== req.user._id.toString()) {
-                const postOwner = await this._userRepo.findById({ id: post.createdBy });
-                if (postOwner?.fcmToken) {
-                    email_event_1.eventEmitter.emit(event_enum_1.EventEnum.sendNotification, {
-                        token: postOwner.fcmToken,
-                        title: "New Comment",
-                        body: `${req.user.fName} ${req.user.lName} commented on your post`,
-                        data: { postId: post._id.toString(), commentId: comment._id.toString() }
-                    });
-                }
-            }
-            if (taggedUsersTokens.length) {
+            if (parentCommentAuthorId && parentCommentAuthorId.toString() !== req.user._id.toString()) {
+                const parentAuthor = await this._userRepo.findById({ id: parentCommentAuthorId });
                 email_event_1.eventEmitter.emit(event_enum_1.EventEnum.sendNotification, {
+                    recipient_id: parentCommentAuthorId,
+                    sender_id: req.user._id,
+                    type: notification_enum_1.NotificationTypeEnum.reply,
+                    target_id: comment._id,
+                    token: parentAuthor?.fcmToken,
+                    title: "New Reply",
+                    body: `${req.user.fName} ${req.user.lName} replied to your comment`,
+                    data: { postId: post._id.toString(), commentId: comment._id.toString() }
+                });
+            }
+            else if (post.createdBy.toString() !== req.user._id.toString()) {
+                const postOwner = await this._userRepo.findById({ id: post.createdBy });
+                email_event_1.eventEmitter.emit(event_enum_1.EventEnum.sendNotification, {
+                    recipient_id: post.createdBy,
+                    sender_id: req.user._id,
+                    type: notification_enum_1.NotificationTypeEnum.comment,
+                    target_id: comment._id,
+                    token: postOwner?.fcmToken,
+                    title: "New Comment",
+                    body: `${req.user.fName} ${req.user.lName} commented on your post`,
+                    data: { postId: post._id.toString(), commentId: comment._id.toString() }
+                });
+            }
+            if (taggedRecipientIds.length) {
+                email_event_1.eventEmitter.emit(event_enum_1.EventEnum.sendNotification, {
+                    recipient_ids: taggedRecipientIds,
+                    sender_id: req.user._id,
+                    type: notification_enum_1.NotificationTypeEnum.mention,
+                    target_id: comment._id,
                     tokens: taggedUsersTokens,
                     title: "New Mention in Comment",
                     body: `${req.user.fName} ${req.user.lName} mentioned you in a comment`,
@@ -272,6 +299,10 @@ class CommentService {
                 filter: { commentId: comment._id }
             });
         }
+        const replyIds = replies.map((reply) => reply._id);
+        await this._notificationRepo.deleteMany({
+            filter: { target_id: { $in: [comment._id, ...replyIds] } }
+        });
         await this._commentRepo.findOneAndDelete({
             filter: { _id: comment._id }
         });
@@ -314,6 +345,19 @@ class CommentService {
             update: updateQuery,
             options: { new: true }
         });
+        if (flag !== "disLike" && existingComment.createdBy.toString() !== req.user._id.toString()) {
+            const commentOwner = await this._userRepo.findById({ id: existingComment.createdBy });
+            email_event_1.eventEmitter.emit(event_enum_1.EventEnum.sendNotification, {
+                recipient_id: existingComment.createdBy,
+                sender_id: req.user._id,
+                type: notification_enum_1.NotificationTypeEnum.like,
+                target_id: existingComment._id,
+                token: commentOwner?.fcmToken,
+                title: "New Comment Like",
+                body: `${req.user.fName} ${req.user.lName} liked your comment`,
+                data: { postId: post._id.toString(), commentId: existingComment._id.toString() }
+            });
+        }
         return {
             statusCode: 200,
             data: { comment }

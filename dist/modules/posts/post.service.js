@@ -5,18 +5,22 @@ const uuid_1 = require("uuid");
 const post_repository_1 = require("../../DB/repositories/post.repository");
 const user_repository_1 = require("../../DB/repositories/user.repository");
 const comment_repository_1 = require("../../DB/repositories/comment.repository");
+const notification_repository_1 = require("../../DB/repositories/notification.repository");
 const success_response_1 = require("../../common/utils/success.response");
 const globalErrorHandling_1 = require("../../common/utils/globalErrorHandling");
 const s3_service_1 = require("../../common/service/s3.service");
 const post_avaliability_1 = require("./post.avaliability");
 const email_event_1 = require("../../common/events/email.event");
 const event_enum_1 = require("../../common/enum/event.enum");
+const notification_enum_1 = require("../../common/enum/notification.enum");
 class POstService {
     _postRepo = new post_repository_1.PostRepository();
     _userRepo = new user_repository_1.UserRepository();
     _commentRepo = new comment_repository_1.CommentRepository();
+    _notificationRepo = new notification_repository_1.NotificationRepository();
     createPost = (0, success_response_1.successResponse)(async (req, res, next) => {
         const { content, allowComment, availability, tags } = req.body;
+        let taggedRecipientIds = [];
         let taggedUsersTokens = [];
         if (tags?.length) {
             const users = await this._userRepo.find({
@@ -25,8 +29,10 @@ class POstService {
             if (users.length !== tags.length) {
                 throw new globalErrorHandling_1.AppError("One or more tagged users do not exist", 404);
             }
-            taggedUsersTokens = users
-                .filter((u) => u._id.toString() !== req.user._id.toString() && Boolean(u.fcmToken))
+            const otherUsers = users.filter((u) => u._id.toString() !== req.user._id.toString());
+            taggedRecipientIds = otherUsers.map((u) => u._id);
+            taggedUsersTokens = otherUsers
+                .filter((u) => Boolean(u.fcmToken))
                 .map((u) => u.fcmToken);
         }
         const folderId = (0, uuid_1.v4)();
@@ -48,8 +54,12 @@ class POstService {
                 availability,
                 tags: tags?.map((id) => new mongoose_1.Types.ObjectId(id))
             });
-            if (taggedUsersTokens.length) {
+            if (taggedRecipientIds.length) {
                 email_event_1.eventEmitter.emit(event_enum_1.EventEnum.sendNotification, {
+                    recipient_ids: taggedRecipientIds,
+                    sender_id: req.user._id,
+                    type: notification_enum_1.NotificationTypeEnum.mention,
+                    target_id: post._id,
                     tokens: taggedUsersTokens,
                     title: "New Mention",
                     body: `${req.user.fName} ${req.user.lName} tagged you in a post`,
@@ -223,6 +233,10 @@ class POstService {
                 filter: { postId: post._id }
             });
         }
+        const commentIds = postComments.map((comment) => comment._id);
+        await this._notificationRepo.deleteMany({
+            filter: { target_id: { $in: [post._id, ...commentIds] } }
+        });
         await this._postRepo.findOneAndDelete({
             filter: { _id: post._id }
         });
@@ -255,14 +269,16 @@ class POstService {
         }
         if (flag !== "disLike" && post.createdBy.toString() !== req.user._id.toString()) {
             const owner = await this._userRepo.findById({ id: post.createdBy });
-            if (owner?.fcmToken) {
-                email_event_1.eventEmitter.emit(event_enum_1.EventEnum.sendNotification, {
-                    token: owner.fcmToken,
-                    title: "New Like",
-                    body: `${req.user.fName} ${req.user.lName} liked your post`,
-                    data: { postId: post._id.toString() }
-                });
-            }
+            email_event_1.eventEmitter.emit(event_enum_1.EventEnum.sendNotification, {
+                recipient_id: post.createdBy,
+                sender_id: req.user._id,
+                type: notification_enum_1.NotificationTypeEnum.like,
+                target_id: post._id,
+                token: owner?.fcmToken,
+                title: "New Like",
+                body: `${req.user.fName} ${req.user.lName} liked your post`,
+                data: { postId: post._id.toString() }
+            });
         }
         return {
             statusCode: 200,

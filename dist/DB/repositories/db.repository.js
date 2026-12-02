@@ -50,6 +50,9 @@ class DBRepository {
     async updateOne({ filter, update, options }) {
         return this.model.updateOne(filter, update, options);
     }
+    async updateMany({ filter, update, options }) {
+        return this.model.updateMany(filter, update, options);
+    }
     async findOneAndUpdate({ filter, update, options = { new: true } }) {
         return this.model.findOneAndUpdate(filter, update, options);
     }

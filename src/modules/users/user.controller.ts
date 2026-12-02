@@ -10,7 +10,9 @@ import { RoleEnum } from "../../common/enum/user.enum";
 const userRouter = Router();
 
 userRouter.get("/profile", authentication, US.getProfile);
+userRouter.get("/profile/:userId", authentication, Validation(UV.userIdParamSchema), US.getPublicProfile);
 userRouter.patch("/profile", authentication, Validation(UV.updateProfileSchema), US.updateProfile);
+userRouter.patch("/friends/:userId", authentication, Validation(UV.userIdParamSchema), US.toggleFriend);
 userRouter.patch("/password", authentication, Validation(UV.updatePasswordSchema), US.updatePassword);
 userRouter.patch("/fcm-token", authentication, Validation(UV.fcmTokenSchema), US.saveFcmToken);
 

@@ -11,6 +11,7 @@ import authRouter from "./modules/auth/auth.controller";
 import userRouter from "./modules/users/user.controller";
 import postRouter from "./modules/posts/post.controller";
 import commentRouter from "./modules/comments/comment.controller";
+import notificationRouter from "./modules/notifications/notification.controller";
 
 const app = express();
 const port = envConfig.PORT;
@@ -37,6 +38,7 @@ const bootstrap = async () => {
     app.use("/users", userRouter);
     app.use("/posts", postRouter);
     app.use("/comments", commentRouter);
+    app.use("/notifications", notificationRouter);
 
     app.use("{/*demo}", (req: Request, res: Response, next: NextFunction) => {
         next(new AppError(`Url:${req.originalUrl} with method:${req.method} not found`, 404));
