@@ -57,7 +57,14 @@ const PostScheme = new mongoose_1.default.Schema({
     restoredBy: { type: mongoose_1.Schema.Types.ObjectId, ref: "User" }
 }, {
     timestamps: true,
-    strictQuery: true
+    strictQuery: true,
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true }
+});
+PostScheme.virtual("comments", {
+    ref: "Comment",
+    localField: "_id",
+    foreignField: "postId"
 });
 PostScheme.pre(["find", "findOne", "findOneAndUpdate", "countDocuments"], function () {
     const query = this.getQuery();

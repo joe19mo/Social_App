@@ -10,6 +10,7 @@ import { AppError, globalErrorHandling } from "./common/utils/globalErrorHandlin
 import authRouter from "./modules/auth/auth.controller";
 import userRouter from "./modules/users/user.controller";
 import postRouter from "./modules/posts/post.controller";
+import commentRouter from "./modules/comments/comment.controller";
 
 const app = express();
 const port = envConfig.PORT;
@@ -35,6 +36,7 @@ const bootstrap = async () => {
     app.use("/auth", authRouter);
     app.use("/users", userRouter);
     app.use("/posts", postRouter);
+    app.use("/comments", commentRouter);
 
     app.use("{/*demo}", (req: Request, res: Response, next: NextFunction) => {
         next(new AppError(`Url:${req.originalUrl} with method:${req.method} not found`, 404));

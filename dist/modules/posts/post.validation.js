@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.likePostSchema = exports.updatePostSchema = exports.createPostSchema = void 0;
+exports.likePostSchema = exports.updatePostSchema = exports.postIdSchema = exports.createPostSchema = void 0;
 const zod_1 = require("zod");
 const validation_1 = require("../../common/middleware/validation");
 const multer_enum_1 = require("../../common/enum/multer.enum");
@@ -48,6 +48,11 @@ exports.createPostSchema = {
                 message: "Duplicate user tags are not allowed"
             });
         }
+    })
+};
+exports.postIdSchema = {
+    params: zod_1.z.strictObject({
+        postId: validation_1.generalRules.id
     })
 };
 exports.updatePostSchema = {

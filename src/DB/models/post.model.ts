@@ -48,9 +48,17 @@ const PostScheme = new mongoose.Schema<IPost>(
     },
     {
         timestamps: true,
-        strictQuery: true
+        strictQuery: true,
+        toJSON: { virtuals: true },
+        toObject: { virtuals: true }
     }
 );
+
+PostScheme.virtual("comments", {
+    ref: "Comment",
+    localField: "_id",
+    foreignField: "postId"
+});
 
 PostScheme.pre(["find", "findOne", "findOneAndUpdate", "countDocuments"], function () {
     const query = this.getQuery() as Record<string, unknown>;

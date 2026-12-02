@@ -3,6 +3,7 @@ import { Types, type UpdateQuery } from "mongoose";
 import { v4 as uuidv4 } from "uuid";
 import { PostRepository } from "../../DB/repositories/post.repository";
 import { UserRepository } from "../../DB/repositories/user.repository";
+import { CommentRepository } from "../../DB/repositories/comment.repository";
 import type { IPost } from "../../DB/models/post.model";
 import { successResponse } from "../../common/utils/success.response";
 import { AppError } from "../../common/utils/globalErrorHandling";
@@ -14,6 +15,7 @@ import { EventEnum } from "../../common/enum/event.enum";
 class POstService {
     private _postRepo = new PostRepository();
     private _userRepo = new UserRepository();
+    private _commentRepo = new CommentRepository();
 
     createPost = successResponse(async (req: Request, res: Response, next: NextFunction) => {
         const { content, allowComment, availability, tags } = req.body as {
@@ -99,14 +101,15 @@ class POstService {
         };
 
         const post = await this._postRepo.findOne({
-            filter: {
-                _id: postId,
-                createdBy: req.user._id
-            }
+            filter: { _id: postId }
         });
 
         if (!post) {
-            throw new AppError("Post not found or unauthorized", 404);
+            throw new AppError("Post not found", 404);
+        }
+
+        if (post.createdBy.toString() !== req.user._id.toString()) {
+            throw new AppError("Only the post owner can update this post", 403);
         }
 
         if (tags.length) {
@@ -171,19 +174,125 @@ class POstService {
     });
 
     getPosts = successResponse(async (req: Request, res: Response, next: NextFunction) => {
-        let { page = 1, limit = 2 } = req.query as unknown as { page: string; limit: string };
+        let { page = 1, limit = 2, mine } = req.query as unknown as {
+            page: string;
+            limit: string;
+            mine?: string;
+        };
+
+        const search =
+            mine === "true"
+                ? { createdBy: req.user._id }
+                : { $or: [...PostAvailability(req)] };
 
         const { data, meta } = await this._postRepo.paginate({
             limit,
             page,
-            search: {
-                $or: [...PostAvailability(req)]
+            search,
+            options: {
+                sort: { createdAt: -1 },
+                populate: [
+                    { path: "createdBy", select: "fName lName userName profileImage" },
+                    { path: "comments" }
+                ]
             }
         });
 
         return {
             meta,
             data,
+            statusCode: 200
+        };
+    });
+
+    getUserPosts = successResponse(async (req: Request, res: Response, next: NextFunction) => {
+        const { page = 1, limit = 10 } = req.query as unknown as { page: string; limit: string };
+
+        const { data, meta } = await this._postRepo.paginate({
+            limit,
+            page,
+            search: {
+                createdBy: req.user._id
+            },
+            options: {
+                sort: { createdAt: -1 },
+                populate: [
+                    { path: "createdBy", select: "fName lName userName profileImage" },
+                    { path: "comments" }
+                ]
+            }
+        });
+
+        return {
+            meta,
+            data,
+            statusCode: 200
+        };
+    });
+
+    getSinglePost = successResponse(async (req: Request, res: Response, next: NextFunction) => {
+        const { postId } = req.params as { postId: string };
+
+        const post = await this._postRepo.findOne({
+            filter: {
+                _id: postId,
+                $or: [...PostAvailability(req)]
+            },
+            options: {
+                populate: [
+                    { path: "createdBy", select: "fName lName userName profileImage" },
+                    {
+                        path: "comments",
+                        populate: { path: "createdBy", select: "fName lName userName profileImage" }
+                    }
+                ]
+            }
+        });
+
+        if (!post) {
+            throw new AppError("Post not found or unauthorized", 404);
+        }
+
+        return {
+            statusCode: 200,
+            data: { post }
+        };
+    });
+
+    deletePost = successResponse(async (req: Request, res: Response, next: NextFunction) => {
+        const { postId } = req.params as { postId: string };
+
+        const post = await this._postRepo.findOne({
+            filter: { _id: postId }
+        });
+
+        if (!post) {
+            throw new AppError("Post not found", 404);
+        }
+
+        if (post.createdBy.toString() !== req.user._id.toString()) {
+            throw new AppError("Only the post owner can delete this post", 403);
+        }
+
+        const postComments = await this._commentRepo.find({
+            filter: { postId: post._id }
+        });
+        const commentAttachments = postComments.flatMap((comment) => comment.attachments || []);
+        if (commentAttachments.length) {
+            await deleteFiles({ urls: commentAttachments });
+        }
+        if (postComments.length) {
+            await this._commentRepo.deleteMany({
+                filter: { postId: post._id }
+            });
+        }
+
+        await this._postRepo.findOneAndDelete({
+            filter: { _id: post._id }
+        });
+
+        return {
+            message: "Post deleted successfully",
             statusCode: 200
         };
     });

@@ -48,6 +48,12 @@ export const createPostSchema = {
         })
 };
 
+export const postIdSchema = {
+    params: z.strictObject({
+        postId: generalRules.id
+    })
+};
+
 export const updatePostSchema = {
     params: z.strictObject({
         postId: generalRules.id

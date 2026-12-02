@@ -5,8 +5,11 @@ import * as PV from "./post.validation";
 import { multer_cloud } from "../../common/middleware/multer.cloud";
 import { Store_Enum } from "../../common/enum/multer.enum";
 import { authentication } from "../../common/middleware/authentication";
+import commentRouter from "../comments/comment.controller";
 
 const postRouter = Router();
+
+postRouter.use("/:postId/comments", commentRouter);
 
 postRouter.post(
     "/",
@@ -14,6 +17,25 @@ postRouter.post(
     multer_cloud({ storeType: Store_Enum.memory }).array("attachments", 5),
     Validation(PV.createPostSchema),
     AS.createPost
+);
+
+postRouter.get(
+    "/",
+    authentication,
+    AS.getPosts
+);
+
+postRouter.get(
+    "/my-posts",
+    authentication,
+    AS.getUserPosts
+);
+
+postRouter.get(
+    "/:postId",
+    authentication,
+    Validation(PV.postIdSchema),
+    AS.getSinglePost
 );
 
 postRouter.patch(
@@ -31,10 +53,19 @@ postRouter.patch(
     AS.likePost
 );
 
-postRouter.get(
-    "/",
+postRouter.patch(
+    "/:postId",
     authentication,
-    AS.getPosts
+    multer_cloud({ storeType: Store_Enum.memory }).array("attachments", 5),
+    Validation(PV.updatePostSchema),
+    AS.updatePost
+);
+
+postRouter.delete(
+    "/:postId",
+    authentication,
+    Validation(PV.postIdSchema),
+    AS.deletePost
 );
 
 export default postRouter;

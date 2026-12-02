@@ -15,6 +15,7 @@ const globalErrorHandling_1 = require("./common/utils/globalErrorHandling");
 const auth_controller_1 = __importDefault(require("./modules/auth/auth.controller"));
 const user_controller_1 = __importDefault(require("./modules/users/user.controller"));
 const post_controller_1 = __importDefault(require("./modules/posts/post.controller"));
+const comment_controller_1 = __importDefault(require("./modules/comments/comment.controller"));
 const app = (0, express_1.default)();
 const port = config_service_1.envConfig.PORT;
 const limiter = (0, express_rate_limit_1.default)({
@@ -34,6 +35,7 @@ const bootstrap = async () => {
     app.use("/auth", auth_controller_1.default);
     app.use("/users", user_controller_1.default);
     app.use("/posts", post_controller_1.default);
+    app.use("/comments", comment_controller_1.default);
     app.use("{/*demo}", (req, res, next) => {
         next(new globalErrorHandling_1.AppError(`Url:${req.originalUrl} with method:${req.method} not found`, 404));
     });
