@@ -9,6 +9,7 @@ const notification_repository_1 = require("../../DB/repositories/notification.re
 const success_response_1 = require("../../common/utils/success.response");
 const globalErrorHandling_1 = require("../../common/utils/globalErrorHandling");
 const s3_service_1 = require("../../common/service/s3.service");
+const post_enum_1 = require("../../common/enum/post.enum");
 const post_avaliability_1 = require("./post.avaliability");
 const email_event_1 = require("../../common/events/email.event");
 const event_enum_1 = require("../../common/enum/event.enum");
@@ -153,7 +154,18 @@ class POstService {
                 sort: { createdAt: -1 },
                 populate: [
                     { path: "createdBy", select: "fName lName userName profileImage" },
-                    { path: "comments" }
+                    {
+                        path: "comments",
+                        match: { onModel: post_enum_1.OnModelEnum.Post },
+                        populate: [
+                            { path: "createdBy", select: "fName lName userName profileImage" },
+                            {
+                                path: "replies",
+                                match: { onModel: post_enum_1.OnModelEnum.Comment },
+                                populate: [{ path: "createdBy", select: "fName lName userName profileImage" }]
+                            }
+                        ]
+                    }
                 ]
             }
         });
@@ -175,7 +187,18 @@ class POstService {
                 sort: { createdAt: -1 },
                 populate: [
                     { path: "createdBy", select: "fName lName userName profileImage" },
-                    { path: "comments" }
+                    {
+                        path: "comments",
+                        match: { onModel: post_enum_1.OnModelEnum.Post },
+                        populate: [
+                            { path: "createdBy", select: "fName lName userName profileImage" },
+                            {
+                                path: "replies",
+                                match: { onModel: post_enum_1.OnModelEnum.Comment },
+                                populate: [{ path: "createdBy", select: "fName lName userName profileImage" }]
+                            }
+                        ]
+                    }
                 ]
             }
         });
@@ -197,7 +220,15 @@ class POstService {
                     { path: "createdBy", select: "fName lName userName profileImage" },
                     {
                         path: "comments",
-                        populate: { path: "createdBy", select: "fName lName userName profileImage" }
+                        match: { onModel: post_enum_1.OnModelEnum.Post },
+                        populate: [
+                            { path: "createdBy", select: "fName lName userName profileImage" },
+                            {
+                                path: "replies",
+                                match: { onModel: post_enum_1.OnModelEnum.Comment },
+                                populate: [{ path: "createdBy", select: "fName lName userName profileImage" }]
+                            }
+                        ]
                     }
                 ]
             }
@@ -222,18 +253,29 @@ class POstService {
             throw new globalErrorHandling_1.AppError("Only the post owner can delete this post", 403);
         }
         const postComments = await this._commentRepo.find({
-            filter: { postId: post._id }
+            filter: { refId: post._id, onModel: post_enum_1.OnModelEnum.Post }
         });
-        const commentAttachments = postComments.flatMap((comment) => comment.attachments || []);
+        const allComments = [...postComments];
+        let frontier = postComments.map((comment) => comment._id);
+        while (frontier.length > 0) {
+            const children = await this._commentRepo.find({
+                filter: { refId: { $in: frontier }, onModel: post_enum_1.OnModelEnum.Comment }
+            });
+            if (!children.length)
+                break;
+            allComments.push(...children);
+            frontier = children.map((c) => c._id);
+        }
+        const commentAttachments = allComments.flatMap((comment) => comment.attachments || []);
         if (commentAttachments.length) {
             await (0, s3_service_1.deleteFiles)({ urls: commentAttachments });
         }
-        if (postComments.length) {
+        if (allComments.length) {
             await this._commentRepo.deleteMany({
-                filter: { postId: post._id }
+                filter: { _id: { $in: allComments.map((c) => c._id) } }
             });
         }
-        const commentIds = postComments.map((comment) => comment._id);
+        const commentIds = allComments.map((comment) => comment._id);
         await this._notificationRepo.deleteMany({
             filter: { target_id: { $in: [post._id, ...commentIds] } }
         });

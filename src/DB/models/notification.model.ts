@@ -8,6 +8,7 @@ export interface INotification {
     sender_id: Types.ObjectId;
     type: NotificationTypeEnum;
     target_id: Types.ObjectId;
+    is_seen: boolean;
     is_read: boolean;
     created_at: Date;
 }
@@ -42,6 +43,10 @@ const NotificationScheme = new mongoose.Schema<INotification>(
             type: Schema.Types.ObjectId,
             required: true
         },
+        is_seen: {
+            type: Boolean,
+            default: false
+        },
         is_read: {
             type: Boolean,
             default: false
@@ -57,6 +62,7 @@ const NotificationScheme = new mongoose.Schema<INotification>(
     }
 );
 
+NotificationScheme.index({ recipient_id: 1, is_seen: 1, created_at: -1 });
 NotificationScheme.index({ recipient_id: 1, is_read: 1, created_at: -1 });
 
 const NotificationModel =

@@ -34,26 +34,16 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 const mongoose_1 = __importStar(require("mongoose"));
-const s3_service_1 = require("../../common/service/s3.service");
+const post_enum_js_1 = require("../../common/enum/post.enum.js");
 const CommentScheme = new mongoose_1.default.Schema({
-    content: {
-        type: String,
-        trim: true,
-        required: function () {
-            return this.attachments?.length ? false : true;
-        }
-    },
+    content: { type: String, trim: true, required: function () { return !this.attachments?.length; } },
     attachments: [String],
-    folderId: { type: String, trim: true },
-    createdBy: { type: mongoose_1.Schema.Types.ObjectId, ref: "User", required: true },
-    postId: { type: mongoose_1.Schema.Types.ObjectId, ref: "Post", required: true },
-    commentId: { type: mongoose_1.Schema.Types.ObjectId, ref: "Comment" },
-    tags: [{ type: mongoose_1.Schema.Types.ObjectId, ref: "User" }],
-    likes: [{ type: mongoose_1.Schema.Types.ObjectId, ref: "User" }],
-    deletedAt: { type: Date },
-    deletedBy: { type: mongoose_1.Schema.Types.ObjectId, ref: "User" },
-    restoredAt: { type: Date },
-    restoredBy: { type: mongoose_1.Schema.Types.ObjectId, ref: "User" }
+    folderId: { type: String, trim: true, required: true },
+    createdBy: { type: mongoose_1.Types.ObjectId, ref: "User", required: true },
+    refId: { type: mongoose_1.Types.ObjectId, refPath: "onModel", required: true },
+    onModel: { type: String, enum: post_enum_js_1.OnModelEnum, required: true },
+    tags: [{ type: mongoose_1.Types.ObjectId, ref: "User" }],
+    likes: [{ type: mongoose_1.Types.ObjectId, ref: "User" }]
 }, {
     timestamps: true,
     strictQuery: true,
@@ -63,29 +53,7 @@ const CommentScheme = new mongoose_1.default.Schema({
 CommentScheme.virtual("replies", {
     ref: "Comment",
     localField: "_id",
-    foreignField: "commentId"
+    foreignField: "refId",
 });
-CommentScheme.pre(["find", "findOne", "findOneAndUpdate", "countDocuments"], function () {
-    const query = this.getQuery();
-    const { paranoid, ...rest } = query;
-    if (paranoid === false) {
-        this.setQuery({ ...rest });
-    }
-    else {
-        this.setQuery({ ...rest, deletedAt: { $exists: false } });
-    }
-});
-CommentScheme.post("findOneAndDelete", async function (doc, next) {
-    if (doc?.attachments?.length) {
-        try {
-            await (0, s3_service_1.deleteFiles)({ urls: doc.attachments });
-        }
-        catch (error) {
-            console.error("Failed to cleanup comment attachments:", error);
-        }
-    }
-    next();
-});
-const CommentModel = mongoose_1.default.models.Comment ||
-    mongoose_1.default.model("Comment", CommentScheme);
+const CommentModel = mongoose_1.default.models.Comment || mongoose_1.default.model("Comment", CommentScheme);
 exports.default = CommentModel;

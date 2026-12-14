@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.ActionEnum = exports.AvailabilityEnum = exports.AllowEnum = void 0;
+exports.OnModelEnum = exports.ActionEnum = exports.AvailabilityEnum = exports.AllowEnum = void 0;
 var AllowEnum;
 (function (AllowEnum) {
     AllowEnum["allow"] = "allow";
@@ -17,3 +17,8 @@ var ActionEnum;
     ActionEnum["like"] = "like";
     ActionEnum["disLike"] = "disLike";
 })(ActionEnum || (exports.ActionEnum = ActionEnum = {}));
+var OnModelEnum;
+(function (OnModelEnum) {
+    OnModelEnum["Post"] = "Post";
+    OnModelEnum["Comment"] = "Comment";
+})(OnModelEnum || (exports.OnModelEnum = OnModelEnum = {}));

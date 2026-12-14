@@ -5,7 +5,7 @@ import { JsonWebTokenError, TokenExpiredError } from "jsonwebtoken";
 import { envConfig } from "../../config/config.service";
 
 export class AppError extends Error {
-    constructor(public override message: string, public statusCode: number = 500, public override cause?: unknown) {
+    constructor(public override message: string, public statusCode: number = 400, public override cause?: unknown) {
         super(message);
     }
 }

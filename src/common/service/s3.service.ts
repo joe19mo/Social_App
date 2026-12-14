@@ -264,3 +264,16 @@ export const deleteFolderByPrefix = async ({
     if (!urls.length) return;
     return deleteFiles({ Bucket, urls, Quiet });
 };
+
+export class S3Service {
+    uploadFile = uploadFile;
+    uploadLargeFile = uploadLargeFile;
+    uploadFiles = uploadFiles;
+    createUploadFilePresignedUrl = createUploadFilePresignedUrl;
+    getFile = getFile;
+    createGetFilePresignedUrl = createGetFilePresignedUrl;
+    deleteFile = deleteFile;
+    deleteFiles = deleteFiles;
+    listFiles = listFiles;
+    deleteFolderByPrefix = deleteFolderByPrefix;
+}

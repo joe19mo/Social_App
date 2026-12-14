@@ -6,6 +6,7 @@ exports.getNotificationsSchema = {
     query: zod_1.z.strictObject({
         page: zod_1.z.string().optional(),
         limit: zod_1.z.string().optional(),
+        is_seen: zod_1.z.enum(["true", "false"]).optional(),
         is_read: zod_1.z.enum(["true", "false"]).optional()
     })
 };

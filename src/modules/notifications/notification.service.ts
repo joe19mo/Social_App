@@ -8,39 +8,48 @@ class NotificationService {
     private _notificationRepo = new NotificationRepository();
 
     getUserNotifications = successResponse(async (req: Request, res: Response, next: NextFunction) => {
-        const { page = 1, limit = 10, is_read } = req.query as unknown as {
+        const { page = 1, limit = 10, is_seen, is_read } = req.query as unknown as {
             page: string;
             limit: string;
+            is_seen?: "true" | "false";
             is_read?: "true" | "false";
         };
 
-        const [{ data, meta }, unreadCount] = await Promise.all([
+        const seenFilter =
+            is_seen !== undefined
+                ? { is_seen: is_seen === "true" }
+                : is_read !== undefined
+                  ? { is_read: is_read === "true" }
+                  : {};
+
+        const [{ data, meta }, unseenCount] = await Promise.all([
             this._notificationRepo.paginate({
                 page,
                 limit,
                 search: {
                     recipient_id: req.user._id,
-                    ...(is_read !== undefined ? { is_read: is_read === "true" } : {})
+                    ...seenFilter
                 },
                 options: {
                     sort: { created_at: -1 },
                     populate: [{ path: "sender_id", select: "fName lName userName profileImage" }]
                 }
             }),
-            this._notificationRepo.countUnread(req.user._id)
+            this._notificationRepo.countUnseen(req.user._id)
         ]);
 
         return {
             statusCode: 200,
             meta: {
                 ...meta,
-                unreadCount
+                unseenCount,
+                unreadCount: unseenCount
             },
             data
         };
     });
 
-    markAsRead = successResponse(async (req: Request, res: Response, next: NextFunction) => {
+    markAsSeen = successResponse(async (req: Request, res: Response, next: NextFunction) => {
         const { notificationId } = req.params as { notificationId: string };
 
         const idFilter = Types.ObjectId.isValid(notificationId)
@@ -52,7 +61,7 @@ class NotificationService {
                 recipient_id: req.user._id,
                 ...idFilter
             },
-            update: { is_read: true },
+            update: { is_seen: true, is_read: true },
             options: { new: true }
         });
 
@@ -61,17 +70,17 @@ class NotificationService {
         }
 
         return {
-            message: "Notification marked as read",
+            message: "Notification marked as seen",
             statusCode: 200,
             data: { notification }
         };
     });
 
-    markAllAsRead = successResponse(async (req: Request, res: Response, next: NextFunction) => {
-        await this._notificationRepo.markAllRead(req.user._id);
+    markAllAsSeen = successResponse(async (req: Request, res: Response, next: NextFunction) => {
+        await this._notificationRepo.markAllSeen(req.user._id);
 
         return {
-            message: "All notifications marked as read",
+            message: "All notifications marked as seen",
             statusCode: 200
         };
     });
@@ -96,6 +105,17 @@ class NotificationService {
 
         return {
             message: "Notification deleted successfully",
+            statusCode: 200
+        };
+    });
+
+    deleteAllNotifications = successResponse(async (req: Request, res: Response, next: NextFunction) => {
+        await this._notificationRepo.deleteMany({
+            filter: { recipient_id: req.user._id }
+        });
+
+        return {
+            message: "All notifications deleted successfully",
             statusCode: 200
         };
     });

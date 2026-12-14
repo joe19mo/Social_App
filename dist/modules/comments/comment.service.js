@@ -1,7 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+const node_crypto_1 = require("node:crypto");
 const mongoose_1 = require("mongoose");
-const uuid_1 = require("uuid");
 const comment_repository_1 = require("../../DB/repositories/comment.repository");
 const post_repository_1 = require("../../DB/repositories/post.repository");
 const user_repository_1 = require("../../DB/repositories/user.repository");
@@ -13,121 +13,128 @@ const post_avaliability_1 = require("../posts/post.avaliability");
 const s3_service_1 = require("../../common/service/s3.service");
 const email_event_1 = require("../../common/events/email.event");
 const event_enum_1 = require("../../common/enum/event.enum");
-const notification_enum_1 = require("../../common/enum/notification.enum");
 class CommentService {
     _commentRepo = new comment_repository_1.CommentRepository();
     _postRepo = new post_repository_1.PostRepository();
     _userRepo = new user_repository_1.UserRepository();
     _notificationRepo = new notification_repository_1.NotificationRepository();
+    s3Service = new s3_service_1.S3Service();
+    constructor() {
+    }
     createComment = (0, success_response_1.successResponse)(async (req, res, next) => {
-        const { postId } = req.params;
-        const { content, commentId, tags } = req.body;
-        const post = await this._postRepo.findOne({
-            filter: {
-                _id: postId,
-                $or: [...(0, post_avaliability_1.PostAvailability)(req)]
-            }
-        });
-        if (!post) {
-            throw new globalErrorHandling_1.AppError("Post not found or unauthorized", 404);
-        }
-        if (post.allowComment === post_enum_1.AllowEnum.deny) {
-            throw new globalErrorHandling_1.AppError("Comments are disabled for this post", 403);
-        }
-        let parentCommentAuthorId;
-        if (commentId) {
-            const parentComment = await this._commentRepo.findOne({
-                filter: { _id: commentId, postId: post._id }
+        const { content, onModel, tags } = req.body;
+        const { postId, commentId } = req.params;
+        let doc = null;
+        if (onModel == post_enum_1.OnModelEnum.Comment && commentId) {
+            const comment = await this._commentRepo.findOne({
+                filter: {
+                    _id: commentId,
+                    refId: mongoose_1.Types.ObjectId.createFromHexString(postId)
+                },
+                options: {
+                    populate: [
+                        {
+                            path: "refId",
+                            match: {
+                                $or: [...(0, post_avaliability_1.PostAvailability)(req)],
+                                allowComment: post_enum_1.AllowEnum.allow
+                            }
+                        }
+                    ]
+                }
             });
-            if (!parentComment) {
-                throw new globalErrorHandling_1.AppError("Parent comment not found on this post", 404);
-            }
-            parentCommentAuthorId = parentComment.createdBy;
+            if (!comment?.refId)
+                throw new globalErrorHandling_1.AppError("comment not found ");
+            doc = comment;
         }
-        let taggedRecipientIds = [];
-        let taggedUsersTokens = [];
+        else if (onModel == post_enum_1.OnModelEnum.Post && !commentId) {
+            const post = await this._postRepo.findOne({
+                filter: {
+                    _id: postId,
+                    $or: [...(0, post_avaliability_1.PostAvailability)(req)],
+                    allowComment: post_enum_1.AllowEnum.allow
+                }
+            });
+            if (!post)
+                throw new globalErrorHandling_1.AppError("post not found");
+            doc = post;
+        }
+        else {
+            throw new globalErrorHandling_1.AppError("invalid onModel or commentId");
+        }
+        let fcmTokens = [];
+        let mentions = [];
         if (tags?.length) {
             const users = await this._userRepo.find({
-                filter: { _id: { $in: tags.map((id) => new mongoose_1.Types.ObjectId(id)) } }
+                filter: {
+                    _id: { $in: tags }
+                }
             });
             if (users.length !== tags.length) {
-                throw new globalErrorHandling_1.AppError("One or more tagged users do not exist", 404);
+                throw new globalErrorHandling_1.AppError("Some mentioned users not found", 404);
             }
-            const otherUsers = users.filter((u) => u._id.toString() !== req.user._id.toString());
-            taggedRecipientIds = otherUsers.map((u) => u._id);
-            taggedUsersTokens = otherUsers
-                .filter((u) => Boolean(u.fcmToken))
-                .map((u) => u.fcmToken);
-        }
-        const folderId = (0, uuid_1.v4)();
-        const files = req.files || [];
-        let attachments = [];
-        if (files.length) {
-            attachments = await (0, s3_service_1.uploadFiles)({
-                files,
-                path: `users/${post.createdBy.toString()}/posts/${post.folderId}/comments/${folderId}`
+            users.forEach((user) => {
+                mentions.push(user._id);
+                if (user.fcmToken) {
+                    fcmTokens.push(user.fcmToken);
+                }
             });
         }
-        try {
-            const comment = await this._commentRepo.create({
-                content,
-                attachments,
-                folderId,
-                createdBy: req.user._id,
-                postId: post._id,
-                ...(commentId ? { commentId: new mongoose_1.Types.ObjectId(commentId) } : {}),
-                tags: tags?.map((id) => new mongoose_1.Types.ObjectId(id))
+        const folderId = (0, node_crypto_1.randomUUID)();
+        let keys = [];
+        if (req.files?.length) {
+            keys = await this.s3Service.uploadFiles({
+                files: req.files,
+                path: `users/${req.user._id}/posts/${folderId}`
             });
-            if (parentCommentAuthorId && parentCommentAuthorId.toString() !== req.user._id.toString()) {
-                const parentAuthor = await this._userRepo.findById({ id: parentCommentAuthorId });
-                email_event_1.eventEmitter.emit(event_enum_1.EventEnum.sendNotification, {
-                    recipient_id: parentCommentAuthorId,
-                    sender_id: req.user._id,
-                    type: notification_enum_1.NotificationTypeEnum.reply,
-                    target_id: comment._id,
-                    token: parentAuthor?.fcmToken,
-                    title: "New Reply",
-                    body: `${req.user.fName} ${req.user.lName} replied to your comment`,
-                    data: { postId: post._id.toString(), commentId: comment._id.toString() }
-                });
-            }
-            else if (post.createdBy.toString() !== req.user._id.toString()) {
-                const postOwner = await this._userRepo.findById({ id: post.createdBy });
-                email_event_1.eventEmitter.emit(event_enum_1.EventEnum.sendNotification, {
-                    recipient_id: post.createdBy,
-                    sender_id: req.user._id,
-                    type: notification_enum_1.NotificationTypeEnum.comment,
-                    target_id: comment._id,
-                    token: postOwner?.fcmToken,
-                    title: "New Comment",
-                    body: `${req.user.fName} ${req.user.lName} commented on your post`,
-                    data: { postId: post._id.toString(), commentId: comment._id.toString() }
-                });
-            }
-            if (taggedRecipientIds.length) {
-                email_event_1.eventEmitter.emit(event_enum_1.EventEnum.sendNotification, {
-                    recipient_ids: taggedRecipientIds,
-                    sender_id: req.user._id,
-                    type: notification_enum_1.NotificationTypeEnum.mention,
-                    target_id: comment._id,
-                    tokens: taggedUsersTokens,
-                    title: "New Mention in Comment",
-                    body: `${req.user.fName} ${req.user.lName} mentioned you in a comment`,
-                    data: { postId: post._id.toString(), commentId: comment._id.toString() }
-                });
-            }
-            return {
-                message: "Comment created successfully",
-                statusCode: 201,
-                data: { comment }
-            };
         }
-        catch (error) {
-            if (attachments.length) {
-                await (0, s3_service_1.deleteFiles)({ urls: attachments });
+        const newComment = await this._commentRepo.create({
+            content,
+            attachments: keys,
+            folderId,
+            createdBy: req.user._id,
+            refId: doc._id,
+            onModel,
+            tags: mentions
+        });
+        if (!newComment) {
+            if (keys.length) {
+                await this.s3Service.deleteFiles({ urls: keys });
             }
-            throw error;
+            throw new globalErrorHandling_1.AppError("Failed to create comment", 500);
         }
+        if (doc.createdBy.toString() !== req.user._id.toString()) {
+            const targetOwner = await this._userRepo.findById({ id: doc.createdBy });
+            email_event_1.eventEmitter.emit(event_enum_1.EventEnum.sendNotification, {
+                recipient_id: doc.createdBy,
+                sender_id: req.user._id,
+                type: onModel == post_enum_1.OnModelEnum.Comment ? event_enum_1.NotificationTypeEnum.reply : event_enum_1.NotificationTypeEnum.comment,
+                target_id: newComment._id,
+                token: targetOwner?.fcmToken,
+                title: onModel == post_enum_1.OnModelEnum.Comment ? "New Reply" : "New Comment",
+                body: onModel == post_enum_1.OnModelEnum.Comment
+                    ? `${req.user.fName} ${req.user.lName} replied to your comment`
+                    : `${req.user.fName} ${req.user.lName} commented on your post`,
+                data: { postId, commentId: newComment._id.toString() }
+            });
+        }
+        if (mentions.length) {
+            email_event_1.eventEmitter.emit(event_enum_1.EventEnum.sendNotification, {
+                recipient_ids: mentions,
+                sender_id: req.user._id,
+                type: event_enum_1.NotificationTypeEnum.mention,
+                target_id: newComment._id,
+                tokens: fcmTokens,
+                title: "New Mention in Comment",
+                body: `${req.user.fName} ${req.user.lName} mentioned you in a comment`,
+                data: { postId, commentId: newComment._id.toString() }
+            });
+        }
+        return {
+            message: "Comment created successfully",
+            statusCode: 201,
+            data: { comment: newComment }
+        };
     });
     getPostComments = (0, success_response_1.successResponse)(async (req, res, next) => {
         const { postId } = req.params;
@@ -145,13 +152,63 @@ class CommentService {
             page,
             limit,
             search: {
-                postId: post._id
+                refId: post._id,
+                onModel: post_enum_1.OnModelEnum.Post
             },
             options: {
                 sort: { createdAt: -1 },
                 populate: [
                     { path: "createdBy", select: "fName lName userName profileImage" },
-                    { path: "replies" }
+                    {
+                        path: "replies",
+                        match: { onModel: post_enum_1.OnModelEnum.Comment },
+                        populate: [
+                            { path: "createdBy", select: "fName lName userName profileImage" },
+                            {
+                                path: "replies",
+                                match: { onModel: post_enum_1.OnModelEnum.Comment },
+                                populate: [{ path: "createdBy", select: "fName lName userName profileImage" }]
+                            }
+                        ]
+                    }
+                ]
+            }
+        });
+        return {
+            statusCode: 200,
+            meta,
+            data
+        };
+    });
+    getCommentReplies = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const { commentId } = req.params;
+        const { page = 1, limit = 10 } = req.query;
+        const parentComment = await this._commentRepo.findOne({
+            filter: { _id: commentId }
+        });
+        if (!parentComment) {
+            throw new globalErrorHandling_1.AppError("Comment not found", 404);
+        }
+        const post = await this.resolveRootPost(parentComment, req);
+        if (!post) {
+            throw new globalErrorHandling_1.AppError("Post not found or unauthorized", 404);
+        }
+        const { data, meta } = await this._commentRepo.paginate({
+            page,
+            limit,
+            search: {
+                refId: parentComment._id,
+                onModel: post_enum_1.OnModelEnum.Comment
+            },
+            options: {
+                sort: { createdAt: 1 },
+                populate: [
+                    { path: "createdBy", select: "fName lName userName profileImage" },
+                    {
+                        path: "replies",
+                        match: { onModel: post_enum_1.OnModelEnum.Comment },
+                        populate: [{ path: "createdBy", select: "fName lName userName profileImage" }]
+                    }
                 ]
             }
         });
@@ -162,28 +219,24 @@ class CommentService {
         };
     });
     getSingleComment = (0, success_response_1.successResponse)(async (req, res, next) => {
-        const { postId, commentId } = req.params;
+        const { commentId } = req.params;
         const comment = await this._commentRepo.findOne({
-            filter: {
-                _id: commentId,
-                ...(postId ? { postId: new mongoose_1.Types.ObjectId(postId) } : {})
-            },
+            filter: { _id: commentId },
             options: {
                 populate: [
                     { path: "createdBy", select: "fName lName userName profileImage" },
-                    { path: "replies" }
+                    {
+                        path: "replies",
+                        match: { onModel: post_enum_1.OnModelEnum.Comment },
+                        populate: [{ path: "createdBy", select: "fName lName userName profileImage" }]
+                    }
                 ]
             }
         });
         if (!comment) {
             throw new globalErrorHandling_1.AppError("Comment not found", 404);
         }
-        const post = await this._postRepo.findOne({
-            filter: {
-                _id: comment.postId,
-                $or: [...(0, post_avaliability_1.PostAvailability)(req)]
-            }
-        });
+        const post = await this.resolveRootPost(comment, req);
         if (!post) {
             throw new globalErrorHandling_1.AppError("Post not found or unauthorized", 404);
         }
@@ -193,13 +246,10 @@ class CommentService {
         };
     });
     updateComment = (0, success_response_1.successResponse)(async (req, res, next) => {
-        const { postId, commentId } = req.params;
+        const { commentId } = req.params;
         const { content, removedAttachments = [], tags = [], removedTags = [] } = req.body;
         const comment = await this._commentRepo.findOne({
-            filter: {
-                _id: commentId,
-                ...(postId ? { postId: new mongoose_1.Types.ObjectId(postId) } : {})
-            }
+            filter: { _id: commentId }
         });
         if (!comment) {
             throw new globalErrorHandling_1.AppError("Comment not found", 404);
@@ -207,12 +257,7 @@ class CommentService {
         if (comment.createdBy.toString() !== req.user._id.toString()) {
             throw new globalErrorHandling_1.AppError("Only the comment owner can update this comment", 403);
         }
-        const post = await this._postRepo.findOne({
-            filter: {
-                _id: comment.postId,
-                $or: [...(0, post_avaliability_1.PostAvailability)(req)]
-            }
-        });
+        const post = await this.resolveRootPost(comment, req);
         if (!post) {
             throw new globalErrorHandling_1.AppError("Post not found or unauthorized", 404);
         }
@@ -224,13 +269,13 @@ class CommentService {
                 throw new globalErrorHandling_1.AppError("One or more tagged users do not exist", 404);
             }
         }
-        const folderId = comment.folderId || (0, uuid_1.v4)();
+        const folderId = comment.folderId || (0, node_crypto_1.randomUUID)();
         const files = req.files || [];
         let uploadedAttachments = [];
         if (files.length) {
-            uploadedAttachments = await (0, s3_service_1.uploadFiles)({
+            uploadedAttachments = await this.s3Service.uploadFiles({
                 files,
-                path: `users/${post.createdBy.toString()}/posts/${post.folderId}/comments/${folderId}`
+                path: `users/${req.user._id}/posts/${folderId}`
             });
         }
         const currentAttachments = (comment.attachments || []).filter((item) => !removedAttachments.includes(item));
@@ -242,7 +287,7 @@ class CommentService {
         const nextContent = content !== undefined ? content : comment.content;
         if (!nextContent && finalAttachments.length === 0) {
             if (uploadedAttachments.length) {
-                await (0, s3_service_1.deleteFiles)({ urls: uploadedAttachments });
+                await this.s3Service.deleteFiles({ urls: uploadedAttachments });
             }
             throw new globalErrorHandling_1.AppError("Comment cannot be empty without content or attachments", 400);
         }
@@ -257,7 +302,7 @@ class CommentService {
             options: { new: true }
         });
         if (removedAttachments.length) {
-            await (0, s3_service_1.deleteFiles)({ urls: removedAttachments });
+            await this.s3Service.deleteFiles({ urls: removedAttachments });
         }
         return {
             message: "Comment updated successfully",
@@ -266,19 +311,14 @@ class CommentService {
         };
     });
     deleteComment = (0, success_response_1.successResponse)(async (req, res, next) => {
-        const { postId, commentId } = req.params;
+        const { commentId } = req.params;
         const comment = await this._commentRepo.findOne({
-            filter: {
-                _id: commentId,
-                ...(postId ? { postId: new mongoose_1.Types.ObjectId(postId) } : {})
-            }
+            filter: { _id: commentId }
         });
         if (!comment) {
             throw new globalErrorHandling_1.AppError("Comment not found", 404);
         }
-        const post = await this._postRepo.findOne({
-            filter: { _id: comment.postId }
-        });
+        const post = await this.resolveRootPost(comment);
         if (!post) {
             throw new globalErrorHandling_1.AppError("Post not found", 404);
         }
@@ -287,22 +327,23 @@ class CommentService {
         if (!isCommentOwner && !isPostOwner) {
             throw new globalErrorHandling_1.AppError("Only the comment owner or the post owner can delete this comment", 403);
         }
-        const replies = await this._commentRepo.find({
-            filter: { commentId: comment._id }
-        });
-        const replyAttachmentUrls = replies.flatMap((reply) => reply.attachments || []);
+        const allDescendantReplies = await this.collectDescendantReplies(comment._id);
+        const replyAttachmentUrls = allDescendantReplies.flatMap((reply) => reply.attachments || []);
         if (replyAttachmentUrls.length) {
-            await (0, s3_service_1.deleteFiles)({ urls: replyAttachmentUrls });
+            await this.s3Service.deleteFiles({ urls: replyAttachmentUrls });
         }
-        if (replies.length) {
+        const replyIds = allDescendantReplies.map((reply) => reply._id);
+        if (replyIds.length) {
             await this._commentRepo.deleteMany({
-                filter: { commentId: comment._id }
+                filter: { _id: { $in: replyIds } }
             });
         }
-        const replyIds = replies.map((reply) => reply._id);
         await this._notificationRepo.deleteMany({
             filter: { target_id: { $in: [comment._id, ...replyIds] } }
         });
+        if (comment.attachments?.length) {
+            await this.s3Service.deleteFiles({ urls: comment.attachments });
+        }
         await this._commentRepo.findOneAndDelete({
             filter: { _id: comment._id }
         });
@@ -312,23 +353,15 @@ class CommentService {
         };
     });
     likeComment = (0, success_response_1.successResponse)(async (req, res, next) => {
-        const { postId, commentId } = req.params;
+        const { commentId } = req.params;
         const { flag } = req.query;
         const existingComment = await this._commentRepo.findOne({
-            filter: {
-                _id: commentId,
-                ...(postId ? { postId: new mongoose_1.Types.ObjectId(postId) } : {})
-            }
+            filter: { _id: commentId }
         });
         if (!existingComment) {
             throw new globalErrorHandling_1.AppError("Comment not found", 404);
         }
-        const post = await this._postRepo.findOne({
-            filter: {
-                _id: existingComment.postId,
-                $or: [...(0, post_avaliability_1.PostAvailability)(req)]
-            }
-        });
+        const post = await this.resolveRootPost(existingComment, req);
         if (!post) {
             throw new globalErrorHandling_1.AppError("Post not found or unauthorized", 404);
         }
@@ -350,7 +383,7 @@ class CommentService {
             email_event_1.eventEmitter.emit(event_enum_1.EventEnum.sendNotification, {
                 recipient_id: existingComment.createdBy,
                 sender_id: req.user._id,
-                type: notification_enum_1.NotificationTypeEnum.like,
+                type: event_enum_1.NotificationTypeEnum.like,
                 target_id: existingComment._id,
                 token: commentOwner?.fcmToken,
                 title: "New Comment Like",
@@ -363,5 +396,41 @@ class CommentService {
             data: { comment }
         };
     });
+    collectDescendantReplies = async (rootCommentId) => {
+        const collected = [];
+        let frontier = [rootCommentId];
+        while (frontier.length > 0) {
+            const children = await this._commentRepo.find({
+                filter: {
+                    refId: { $in: frontier },
+                    onModel: post_enum_1.OnModelEnum.Comment
+                }
+            });
+            if (!children.length)
+                break;
+            collected.push(...children);
+            frontier = children.map((child) => child._id);
+        }
+        return collected;
+    };
+    resolveRootPost = async (comment, req) => {
+        let current = comment;
+        let depth = 0;
+        while (current && current.onModel === post_enum_1.OnModelEnum.Comment && depth < 20) {
+            current = await this._commentRepo.findOne({
+                filter: { _id: current.refId }
+            });
+            depth++;
+        }
+        const postId = current?.onModel === post_enum_1.OnModelEnum.Post ? current.refId : undefined;
+        if (!postId)
+            return null;
+        return this._postRepo.findOne({
+            filter: {
+                _id: postId,
+                ...(req ? { $or: [...(0, post_avaliability_1.PostAvailability)(req)] } : {})
+            }
+        });
+    };
 }
 exports.default = new CommentService();

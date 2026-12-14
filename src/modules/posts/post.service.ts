@@ -9,6 +9,7 @@ import type { IPost } from "../../DB/models/post.model";
 import { successResponse } from "../../common/utils/success.response";
 import { AppError } from "../../common/utils/globalErrorHandling";
 import { deleteFiles, uploadFiles } from "../../common/service/s3.service";
+import { OnModelEnum } from "../../common/enum/post.enum";
 import { PostAvailability } from "./post.avaliability";
 import { eventEmitter } from "../../common/events/email.event";
 import { EventEnum } from "../../common/enum/event.enum";
@@ -203,7 +204,18 @@ class POstService {
                 sort: { createdAt: -1 },
                 populate: [
                     { path: "createdBy", select: "fName lName userName profileImage" },
-                    { path: "comments" }
+                    {
+                        path: "comments",
+                        match: { onModel: OnModelEnum.Post },
+                        populate: [
+                            { path: "createdBy", select: "fName lName userName profileImage" },
+                            {
+                                path: "replies",
+                                match: { onModel: OnModelEnum.Comment },
+                                populate: [{ path: "createdBy", select: "fName lName userName profileImage" }]
+                            }
+                        ]
+                    }
                 ]
             }
         });
@@ -228,7 +240,18 @@ class POstService {
                 sort: { createdAt: -1 },
                 populate: [
                     { path: "createdBy", select: "fName lName userName profileImage" },
-                    { path: "comments" }
+                    {
+                        path: "comments",
+                        match: { onModel: OnModelEnum.Post },
+                        populate: [
+                            { path: "createdBy", select: "fName lName userName profileImage" },
+                            {
+                                path: "replies",
+                                match: { onModel: OnModelEnum.Comment },
+                                populate: [{ path: "createdBy", select: "fName lName userName profileImage" }]
+                            }
+                        ]
+                    }
                 ]
             }
         });
@@ -253,7 +276,15 @@ class POstService {
                     { path: "createdBy", select: "fName lName userName profileImage" },
                     {
                         path: "comments",
-                        populate: { path: "createdBy", select: "fName lName userName profileImage" }
+                        match: { onModel: OnModelEnum.Post },
+                        populate: [
+                            { path: "createdBy", select: "fName lName userName profileImage" },
+                            {
+                                path: "replies",
+                                match: { onModel: OnModelEnum.Comment },
+                                populate: [{ path: "createdBy", select: "fName lName userName profileImage" }]
+                            }
+                        ]
                     }
                 ]
             }
@@ -285,19 +316,29 @@ class POstService {
         }
 
         const postComments = await this._commentRepo.find({
-            filter: { postId: post._id }
+            filter: { refId: post._id, onModel: OnModelEnum.Post }
         });
-        const commentAttachments = postComments.flatMap((comment) => comment.attachments || []);
+        const allComments = [...postComments];
+        let frontier = postComments.map((comment) => comment._id);
+        while (frontier.length > 0) {
+            const children = await this._commentRepo.find({
+                filter: { refId: { $in: frontier }, onModel: OnModelEnum.Comment }
+            });
+            if (!children.length) break;
+            allComments.push(...children);
+            frontier = children.map((c) => c._id);
+        }
+        const commentAttachments = allComments.flatMap((comment) => comment.attachments || []);
         if (commentAttachments.length) {
             await deleteFiles({ urls: commentAttachments });
         }
-        if (postComments.length) {
+        if (allComments.length) {
             await this._commentRepo.deleteMany({
-                filter: { postId: post._id }
+                filter: { _id: { $in: allComments.map((c) => c._id) } }
             });
         }
 
-        const commentIds = postComments.map((comment) => comment._id);
+        const commentIds = allComments.map((comment) => comment._id);
         await this._notificationRepo.deleteMany({
             filter: { target_id: { $in: [post._id, ...commentIds] } }
         });

@@ -13,14 +13,25 @@ class NotificationRepository extends db_repository_1.DBRepository {
         super(model);
         this.model = model;
     }
+    async countUnseen(recipientId) {
+        return this.model.countDocuments({
+            recipient_id: recipientId,
+            is_seen: false
+        });
+    }
     async countUnread(recipientId) {
         return this.model.countDocuments({
             recipient_id: recipientId,
             is_read: false
         });
     }
-    async markAllRead(recipientId) {
-        return this.model.updateMany({ recipient_id: recipientId, is_read: false }, { $set: { is_read: true } });
+    async markAllSeen(recipientId) {
+        return this.model.updateMany({
+            recipient_id: recipientId,
+            $or: [{ is_seen: false }, { is_read: false }]
+        }, {
+            $set: { is_seen: true, is_read: true }
+        });
     }
     async createManyAlerts(docs) {
         if (!docs.length)
@@ -28,6 +39,7 @@ class NotificationRepository extends db_repository_1.DBRepository {
         const prepared = docs.map((doc) => ({
             ...doc,
             notification_id: (0, uuid_1.v4)(),
+            is_seen: false,
             is_read: false,
             created_at: new Date()
         }));

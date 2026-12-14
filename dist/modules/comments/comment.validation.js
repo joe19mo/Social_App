@@ -26,13 +26,18 @@ const normalizeStringArray = (val) => {
 };
 exports.createCommentSchema = {
     params: zod_1.z.strictObject({
-        postId: validation_1.generalRules.id
+        postId: validation_1.generalRules.id,
+        commentId: validation_1.generalRules.id.optional()
     }),
     body: zod_1.z
         .strictObject({
+        post_id: validation_1.generalRules.id.optional(),
+        postId: validation_1.generalRules.id.optional(),
+        parent_id: validation_1.generalRules.id.nullable().optional(),
+        parentId: validation_1.generalRules.id.nullable().optional(),
         content: zod_1.z.string().min(1).max(50000).optional(),
         attachments: zod_1.z.array(validation_1.generalRules.file(multer_enum_1.fileValidation.image)).max(5).optional(),
-        commentId: validation_1.generalRules.id.optional(),
+        onModel: zod_1.z.nativeEnum(post_enum_1.OnModelEnum).default(post_enum_1.OnModelEnum.Post),
         tags: zod_1.z.preprocess(normalizeStringArray, zod_1.z.array(validation_1.generalRules.id).max(20).optional())
     })
         .superRefine((data, ctx) => {

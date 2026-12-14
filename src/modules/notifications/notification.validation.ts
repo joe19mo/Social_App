@@ -4,6 +4,7 @@ export const getNotificationsSchema = {
     query: z.strictObject({
         page: z.string().optional(),
         limit: z.string().optional(),
+        is_seen: z.enum(["true", "false"]).optional(),
         is_read: z.enum(["true", "false"]).optional()
     })
 };

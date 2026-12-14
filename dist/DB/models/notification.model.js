@@ -63,6 +63,10 @@ const NotificationScheme = new mongoose_1.default.Schema({
         type: mongoose_1.Schema.Types.ObjectId,
         required: true
     },
+    is_seen: {
+        type: Boolean,
+        default: false
+    },
     is_read: {
         type: Boolean,
         default: false
@@ -75,6 +79,7 @@ const NotificationScheme = new mongoose_1.default.Schema({
     timestamps: { createdAt: "created_at", updatedAt: false },
     strictQuery: true
 });
+NotificationScheme.index({ recipient_id: 1, is_seen: 1, created_at: -1 });
 NotificationScheme.index({ recipient_id: 1, is_read: 1, created_at: -1 });
 const NotificationModel = mongoose_1.default.models.Notification ||
     mongoose_1.default.model("Notification", NotificationScheme);

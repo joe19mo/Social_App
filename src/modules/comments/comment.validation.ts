@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { generalRules } from "../../common/middleware/validation";
 import { fileValidation } from "../../common/enum/multer.enum";
-import { ActionEnum } from "../../common/enum/post.enum";
+import { ActionEnum, OnModelEnum } from "../../common/enum/post.enum";
 
 const normalizeStringArray = (val: unknown) => {
     if (val === undefined || val === null || val === "") return undefined;
@@ -22,13 +22,18 @@ const normalizeStringArray = (val: unknown) => {
 
 export const createCommentSchema = {
     params: z.strictObject({
-        postId: generalRules.id
+        postId: generalRules.id,
+        commentId: generalRules.id.optional()
     }),
     body: z
         .strictObject({
+            post_id: generalRules.id.optional(),
+            postId: generalRules.id.optional(),
+            parent_id: generalRules.id.nullable().optional(),
+            parentId: generalRules.id.nullable().optional(),
             content: z.string().min(1).max(50000).optional(),
             attachments: z.array(generalRules.file(fileValidation.image)).max(5).optional(),
-            commentId: generalRules.id.optional(),
+            onModel: z.nativeEnum(OnModelEnum).default(OnModelEnum.Post),
             tags: z.preprocess(normalizeStringArray, z.array(generalRules.id).max(20).optional())
         })
         .superRefine((data, ctx) => {

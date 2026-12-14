@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.deleteFolderByPrefix = exports.listFiles = exports.deleteFiles = exports.deleteFile = exports.createGetFilePresignedUrl = exports.getFile = exports.createUploadFilePresignedUrl = exports.uploadFiles = exports.uploadLargeFile = exports.uploadFile = exports.s3Client = void 0;
+exports.S3Service = exports.deleteFolderByPrefix = exports.listFiles = exports.deleteFiles = exports.deleteFile = exports.createGetFilePresignedUrl = exports.getFile = exports.createUploadFilePresignedUrl = exports.uploadFiles = exports.uploadLargeFile = exports.uploadFile = exports.s3Client = void 0;
 const node_fs_1 = __importDefault(require("node:fs"));
 const client_s3_1 = require("@aws-sdk/client-s3");
 const lib_storage_1 = require("@aws-sdk/lib-storage");
@@ -147,3 +147,16 @@ const deleteFolderByPrefix = async ({ Bucket = config_service_1.envConfig.AWS_BU
     return (0, exports.deleteFiles)({ Bucket, urls, Quiet });
 };
 exports.deleteFolderByPrefix = deleteFolderByPrefix;
+class S3Service {
+    uploadFile = exports.uploadFile;
+    uploadLargeFile = exports.uploadLargeFile;
+    uploadFiles = exports.uploadFiles;
+    createUploadFilePresignedUrl = exports.createUploadFilePresignedUrl;
+    getFile = exports.getFile;
+    createGetFilePresignedUrl = exports.createGetFilePresignedUrl;
+    deleteFile = exports.deleteFile;
+    deleteFiles = exports.deleteFiles;
+    listFiles = exports.listFiles;
+    deleteFolderByPrefix = exports.deleteFolderByPrefix;
+}
+exports.S3Service = S3Service;

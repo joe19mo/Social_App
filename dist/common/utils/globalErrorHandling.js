@@ -12,7 +12,7 @@ class AppError extends Error {
     message;
     statusCode;
     cause;
-    constructor(message, statusCode = 500, cause) {
+    constructor(message, statusCode = 400, cause) {
         super(message);
         this.message = message;
         this.statusCode = statusCode;

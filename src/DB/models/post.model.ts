@@ -57,7 +57,7 @@ const PostScheme = new mongoose.Schema<IPost>(
 PostScheme.virtual("comments", {
     ref: "Comment",
     localField: "_id",
-    foreignField: "postId"
+    foreignField: "refId"
 });
 
 PostScheme.pre(["find", "findOne", "findOneAndUpdate", "countDocuments"], function () {

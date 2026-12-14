@@ -1,85 +1,39 @@
-import mongoose, { type HydratedDocument, Schema, Types } from "mongoose";
-import { deleteFiles } from "../../common/service/s3.service";
+import mongoose, { Types } from "mongoose";
+import { OnModelEnum } from "../../common/enum/post.enum.js";
 
 export interface IComment {
-    content?: string;
-    attachments?: string[];
-    folderId?: string;
-    createdBy: Types.ObjectId;
-    postId: Types.ObjectId;
-    commentId?: Types.ObjectId;
+    content: string,
+    attachments: string[],
+    folderId: string,
+    createdBy: Types.ObjectId,
+    refId: Types.ObjectId,
+    onModel: OnModelEnum,
 
-    tags?: Types.ObjectId[];
-    likes?: Types.ObjectId[];
-
-    deletedAt?: Date;
-    deletedBy?: Types.ObjectId;
-    restoredAt?: Date;
-    restoredBy?: Types.ObjectId;
+    tags?: Types.ObjectId[],
+    likes?: Types.ObjectId[],
 }
+const CommentScheme = new mongoose.Schema<IComment>({
+    content: { type: String, trim: true, required: function () { return !this.attachments?.length } },
+    attachments: [String],
+    folderId: { type: String, trim: true, required: true },
+    createdBy: { type: Types.ObjectId, ref: "User", required: true },
+    refId: { type: Types.ObjectId, refPath: "onModel", required: true },
+    onModel: { type: String, enum: OnModelEnum, required: true },
+    tags: [{ type: Types.ObjectId, ref: "User" }],
+    likes: [{ type: Types.ObjectId, ref: "User" }]
+}, {
+    timestamps: true,
+    strictQuery: true,
 
-export type HCommentDocument = HydratedDocument<IComment>;
-
-const CommentScheme = new mongoose.Schema<IComment>(
-    {
-        content: {
-            type: String,
-            trim: true,
-            required: function (this: IComment) {
-                return this.attachments?.length ? false : true;
-            }
-        },
-        attachments: [String],
-        folderId: { type: String, trim: true },
-        createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
-        postId: { type: Schema.Types.ObjectId, ref: "Post", required: true },
-        commentId: { type: Schema.Types.ObjectId, ref: "Comment" },
-
-        tags: [{ type: Schema.Types.ObjectId, ref: "User" }],
-        likes: [{ type: Schema.Types.ObjectId, ref: "User" }],
-
-        deletedAt: { type: Date },
-        deletedBy: { type: Schema.Types.ObjectId, ref: "User" },
-        restoredAt: { type: Date },
-        restoredBy: { type: Schema.Types.ObjectId, ref: "User" }
-    },
-    {
-        timestamps: true,
-        strictQuery: true,
-        toJSON: { virtuals: true },
-        toObject: { virtuals: true }
-    }
-);
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true }
+})
 
 CommentScheme.virtual("replies", {
     ref: "Comment",
     localField: "_id",
-    foreignField: "commentId"
-});
+    foreignField: "refId",
+})
 
-CommentScheme.pre(["find", "findOne", "findOneAndUpdate", "countDocuments"], function () {
-    const query = this.getQuery() as Record<string, unknown>;
-    const { paranoid, ...rest } = query;
-    if (paranoid === false) {
-        this.setQuery({ ...rest });
-    } else {
-        this.setQuery({ ...rest, deletedAt: { $exists: false } });
-    }
-});
-
-CommentScheme.post("findOneAndDelete", async function (doc: HCommentDocument | null, next) {
-    if (doc?.attachments?.length) {
-        try {
-            await deleteFiles({ urls: doc.attachments });
-        } catch (error) {
-            console.error("Failed to cleanup comment attachments:", error);
-        }
-    }
-    next();
-});
-
-const CommentModel =
-    (mongoose.models.Comment as mongoose.Model<IComment>) ||
-    mongoose.model<IComment>("Comment", CommentScheme);
-
-export default CommentModel;
+const CommentModel = mongoose.models.Comment || mongoose.model<IComment>("Comment", CommentScheme)
+export default CommentModel

@@ -41,13 +41,33 @@ const comment_service_1 = __importDefault(require("./comment.service"));
 const authentication_1 = require("../../common/middleware/authentication");
 const multer_cloud_1 = require("../../common/middleware/multer.cloud");
 const multer_enum_1 = require("../../common/enum/multer.enum");
+const post_enum_1 = require("../../common/enum/post.enum");
 const validation_1 = require("../../common/middleware/validation");
 const CV = __importStar(require("./comment.validation"));
 const commentRouter = (0, express_1.Router)({ mergeParams: true });
-commentRouter.post("/", authentication_1.authentication, (0, multer_cloud_1.multer_cloud)({ storeType: multer_enum_1.Store_Enum.memory }).array("attachments", 5), (0, validation_1.Validation)(CV.createCommentSchema), comment_service_1.default.createComment);
-commentRouter.post("/:postId", authentication_1.authentication, (0, multer_cloud_1.multer_cloud)({ storeType: multer_enum_1.Store_Enum.memory }).array("attachments", 5), (0, validation_1.Validation)(CV.createCommentSchema), comment_service_1.default.createComment);
+const normalizeCommentInput = (req, res, next) => {
+    if (!req.body)
+        req.body = {};
+    const bodyPostId = req.body.post_id || req.body.postId;
+    if (!req.params.postId && typeof bodyPostId === "string") {
+        req.params.postId = bodyPostId;
+    }
+    const bodyParentId = req.body.parent_id ?? req.body.parentId;
+    if (!req.params.commentId && typeof bodyParentId === "string" && bodyParentId.trim() !== "") {
+        req.params.commentId = bodyParentId;
+    }
+    if (req.body.onModel === undefined) {
+        req.body.onModel = req.params.commentId ? post_enum_1.OnModelEnum.Comment : post_enum_1.OnModelEnum.Post;
+    }
+    next();
+};
+commentRouter.post("/", authentication_1.authentication, (0, multer_cloud_1.multer_cloud)({ storeType: multer_enum_1.Store_Enum.memory }).array("attachments", 5), normalizeCommentInput, (0, validation_1.Validation)(CV.createCommentSchema), comment_service_1.default.createComment);
+commentRouter.post("/:commentId/reply", authentication_1.authentication, (0, multer_cloud_1.multer_cloud)({ storeType: multer_enum_1.Store_Enum.memory }).array("attachments", 5), normalizeCommentInput, (0, validation_1.Validation)(CV.createCommentSchema), comment_service_1.default.createComment);
+commentRouter.post("/:postId", authentication_1.authentication, (0, multer_cloud_1.multer_cloud)({ storeType: multer_enum_1.Store_Enum.memory }).array("attachments", 5), normalizeCommentInput, (0, validation_1.Validation)(CV.createCommentSchema), comment_service_1.default.createComment);
+commentRouter.post("/:postId/:commentId/reply", authentication_1.authentication, (0, multer_cloud_1.multer_cloud)({ storeType: multer_enum_1.Store_Enum.memory }).array("attachments", 5), normalizeCommentInput, (0, validation_1.Validation)(CV.createCommentSchema), comment_service_1.default.createComment);
 commentRouter.get("/", authentication_1.authentication, (0, validation_1.Validation)(CV.getPostCommentsSchema), comment_service_1.default.getPostComments);
 commentRouter.get("/post/:postId", authentication_1.authentication, (0, validation_1.Validation)(CV.getPostCommentsSchema), comment_service_1.default.getPostComments);
+commentRouter.get("/:commentId/replies", authentication_1.authentication, (0, validation_1.Validation)(CV.commentIdSchema), comment_service_1.default.getCommentReplies);
 commentRouter.get("/:commentId", authentication_1.authentication, (0, validation_1.Validation)(CV.commentIdSchema), comment_service_1.default.getSingleComment);
 commentRouter.patch("/update/:commentId", authentication_1.authentication, (0, multer_cloud_1.multer_cloud)({ storeType: multer_enum_1.Store_Enum.memory }).array("attachments", 5), (0, validation_1.Validation)(CV.updateCommentSchema), comment_service_1.default.updateComment);
 commentRouter.patch("/like/:commentId", authentication_1.authentication, (0, validation_1.Validation)(CV.likeCommentSchema), comment_service_1.default.likeComment);
