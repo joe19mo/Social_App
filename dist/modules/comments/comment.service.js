@@ -13,6 +13,7 @@ const post_avaliability_1 = require("../posts/post.avaliability");
 const s3_service_1 = require("../../common/service/s3.service");
 const email_event_1 = require("../../common/events/email.event");
 const event_enum_1 = require("../../common/enum/event.enum");
+const user_enum_1 = require("../../common/enum/user.enum");
 class CommentService {
     _commentRepo = new comment_repository_1.CommentRepository();
     _postRepo = new post_repository_1.PostRepository();
@@ -310,7 +311,7 @@ class CommentService {
             data: { comment: updatedComment }
         };
     });
-    deleteComment = (0, success_response_1.successResponse)(async (req, res, next) => {
+    freezeComment = (0, success_response_1.successResponse)(async (req, res, next) => {
         const { commentId } = req.params;
         const comment = await this._commentRepo.findOne({
             filter: { _id: commentId }
@@ -318,34 +319,92 @@ class CommentService {
         if (!comment) {
             throw new globalErrorHandling_1.AppError("Comment not found", 404);
         }
-        const post = await this.resolveRootPost(comment);
+        const post = await this.resolveRootPost(comment, undefined, true);
         if (!post) {
             throw new globalErrorHandling_1.AppError("Post not found", 404);
         }
         const isCommentOwner = comment.createdBy.toString() === req.user._id.toString();
         const isPostOwner = post.createdBy.toString() === req.user._id.toString();
-        if (!isCommentOwner && !isPostOwner) {
+        const isAdmin = req.user.role === user_enum_1.RoleEnum.admin;
+        if (!isCommentOwner && !isPostOwner && !isAdmin) {
+            throw new globalErrorHandling_1.AppError("Only the comment owner or the post owner can freeze this comment", 403);
+        }
+        const frozenComment = await this._commentRepo.findOneAndUpdate({
+            filter: { _id: comment._id },
+            update: {
+                deletedAt: new Date(),
+                deletedBy: req.user._id,
+                $unset: { restoredAt: "", restoredBy: "" }
+            },
+            options: { new: true }
+        });
+        return {
+            message: "Comment frozen successfully",
+            statusCode: 200,
+            data: { comment: frozenComment }
+        };
+    });
+    restoreComment = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const { commentId } = req.params;
+        const frozenComment = await this._commentRepo.findOne({
+            filter: {
+                _id: commentId,
+                paranoid: false,
+                deletedAt: { $exists: true }
+            }
+        });
+        if (!frozenComment) {
+            throw new globalErrorHandling_1.AppError("Frozen comment not found", 404);
+        }
+        const post = await this.resolveRootPost(frozenComment, undefined, true);
+        if (!post || post.deletedAt) {
+            throw new globalErrorHandling_1.AppError("Parent post is not active or not found", 400);
+        }
+        const canRestore = req.user.role === user_enum_1.RoleEnum.admin ||
+            frozenComment.deletedBy?.toString() === req.user._id.toString() ||
+            (!frozenComment.deletedBy && frozenComment.createdBy.toString() === req.user._id.toString());
+        if (!canRestore) {
+            throw new globalErrorHandling_1.AppError("Not authorized to restore this comment", 403);
+        }
+        const comment = await this._commentRepo.findOneAndUpdate({
+            filter: {
+                _id: commentId,
+                paranoid: false,
+                deletedAt: { $exists: true }
+            },
+            update: {
+                restoredAt: new Date(),
+                restoredBy: req.user._id,
+                $unset: { deletedAt: "", deletedBy: "" }
+            },
+            options: { new: true }
+        });
+        return {
+            message: "Comment restored successfully",
+            statusCode: 200,
+            data: { comment }
+        };
+    });
+    deleteComment = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const { commentId } = req.params;
+        const comment = await this._commentRepo.findOne({
+            filter: { _id: commentId, paranoid: false }
+        });
+        if (!comment) {
+            throw new globalErrorHandling_1.AppError("Comment not found", 404);
+        }
+        const post = await this.resolveRootPost(comment, undefined, true);
+        if (!post) {
+            throw new globalErrorHandling_1.AppError("Post not found", 404);
+        }
+        const isCommentOwner = comment.createdBy.toString() === req.user._id.toString();
+        const isPostOwner = post.createdBy.toString() === req.user._id.toString();
+        const isAdmin = req.user.role === user_enum_1.RoleEnum.admin;
+        if (!isCommentOwner && !isPostOwner && !isAdmin) {
             throw new globalErrorHandling_1.AppError("Only the comment owner or the post owner can delete this comment", 403);
         }
-        const allDescendantReplies = await this.collectDescendantReplies(comment._id);
-        const replyAttachmentUrls = allDescendantReplies.flatMap((reply) => reply.attachments || []);
-        if (replyAttachmentUrls.length) {
-            await this.s3Service.deleteFiles({ urls: replyAttachmentUrls });
-        }
-        const replyIds = allDescendantReplies.map((reply) => reply._id);
-        if (replyIds.length) {
-            await this._commentRepo.deleteMany({
-                filter: { _id: { $in: replyIds } }
-            });
-        }
-        await this._notificationRepo.deleteMany({
-            filter: { target_id: { $in: [comment._id, ...replyIds] } }
-        });
-        if (comment.attachments?.length) {
-            await this.s3Service.deleteFiles({ urls: comment.attachments });
-        }
         await this._commentRepo.findOneAndDelete({
-            filter: { _id: comment._id }
+            filter: { _id: comment._id, paranoid: false }
         });
         return {
             message: "Comment deleted successfully",
@@ -413,12 +472,15 @@ class CommentService {
         }
         return collected;
     };
-    resolveRootPost = async (comment, req) => {
+    resolveRootPost = async (comment, req, includeFrozen = false) => {
         let current = comment;
         let depth = 0;
         while (current && current.onModel === post_enum_1.OnModelEnum.Comment && depth < 20) {
             current = await this._commentRepo.findOne({
-                filter: { _id: current.refId }
+                filter: {
+                    _id: current.refId,
+                    ...(includeFrozen ? { paranoid: false } : {})
+                }
             });
             depth++;
         }
@@ -428,6 +490,7 @@ class CommentService {
         return this._postRepo.findOne({
             filter: {
                 _id: postId,
+                ...(includeFrozen ? { paranoid: false } : {}),
                 ...(req ? { $or: [...(0, post_avaliability_1.PostAvailability)(req)] } : {})
             }
         });

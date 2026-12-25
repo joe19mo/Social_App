@@ -14,6 +14,7 @@ const post_avaliability_1 = require("./post.avaliability");
 const email_event_1 = require("../../common/events/email.event");
 const event_enum_1 = require("../../common/enum/event.enum");
 const notification_enum_1 = require("../../common/enum/notification.enum");
+const user_enum_1 = require("../../common/enum/user.enum");
 class POstService {
     _postRepo = new post_repository_1.PostRepository();
     _userRepo = new user_repository_1.UserRepository();
@@ -241,7 +242,27 @@ class POstService {
             data: { post }
         };
     });
-    deletePost = (0, success_response_1.successResponse)(async (req, res, next) => {
+    getFrozenPosts = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const { page = 1, limit = 10 } = req.query;
+        const { data, meta } = await this._postRepo.paginate({
+            limit,
+            page,
+            search: {
+                ...(req.user.role === user_enum_1.RoleEnum.admin ? {} : { createdBy: req.user._id }),
+                paranoid: false,
+                deletedAt: { $exists: true }
+            },
+            options: {
+                sort: { deletedAt: -1 }
+            }
+        });
+        return {
+            meta,
+            data,
+            statusCode: 200
+        };
+    });
+    freezePost = (0, success_response_1.successResponse)(async (req, res, next) => {
         const { postId } = req.params;
         const post = await this._postRepo.findOne({
             filter: { _id: postId }
@@ -249,38 +270,76 @@ class POstService {
         if (!post) {
             throw new globalErrorHandling_1.AppError("Post not found", 404);
         }
-        if (post.createdBy.toString() !== req.user._id.toString()) {
+        if (post.createdBy.toString() !== req.user._id.toString() &&
+            req.user.role !== user_enum_1.RoleEnum.admin) {
+            throw new globalErrorHandling_1.AppError("Only the post owner or admin can freeze this post", 403);
+        }
+        const frozenPost = await this._postRepo.findOneAndUpdate({
+            filter: { _id: post._id },
+            update: {
+                deletedAt: new Date(),
+                deletedBy: req.user._id,
+                $unset: { restoredAt: "", restoredBy: "" }
+            },
+            options: { new: true }
+        });
+        return {
+            message: "Post frozen successfully",
+            statusCode: 200,
+            data: { post: frozenPost }
+        };
+    });
+    restorePost = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const { postId } = req.params;
+        const frozenPost = await this._postRepo.findOne({
+            filter: {
+                _id: postId,
+                paranoid: false,
+                deletedAt: { $exists: true }
+            }
+        });
+        if (!frozenPost) {
+            throw new globalErrorHandling_1.AppError("Frozen post not found", 404);
+        }
+        const canRestore = req.user.role === user_enum_1.RoleEnum.admin ||
+            frozenPost.deletedBy?.toString() === req.user._id.toString() ||
+            (!frozenPost.deletedBy && frozenPost.createdBy.toString() === req.user._id.toString());
+        if (!canRestore) {
+            throw new globalErrorHandling_1.AppError("Not authorized to restore this post", 403);
+        }
+        const post = await this._postRepo.findOneAndUpdate({
+            filter: {
+                _id: postId,
+                paranoid: false,
+                deletedAt: { $exists: true }
+            },
+            update: {
+                restoredAt: new Date(),
+                restoredBy: req.user._id,
+                $unset: { deletedAt: "", deletedBy: "" }
+            },
+            options: { new: true }
+        });
+        return {
+            message: "Post restored successfully",
+            statusCode: 200,
+            data: { post }
+        };
+    });
+    deletePost = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const { postId } = req.params;
+        const post = await this._postRepo.findOne({
+            filter: { _id: postId, paranoid: false }
+        });
+        if (!post) {
+            throw new globalErrorHandling_1.AppError("Post not found", 404);
+        }
+        if (post.createdBy.toString() !== req.user._id.toString() &&
+            req.user.role !== user_enum_1.RoleEnum.admin) {
             throw new globalErrorHandling_1.AppError("Only the post owner can delete this post", 403);
         }
-        const postComments = await this._commentRepo.find({
-            filter: { refId: post._id, onModel: post_enum_1.OnModelEnum.Post }
-        });
-        const allComments = [...postComments];
-        let frontier = postComments.map((comment) => comment._id);
-        while (frontier.length > 0) {
-            const children = await this._commentRepo.find({
-                filter: { refId: { $in: frontier }, onModel: post_enum_1.OnModelEnum.Comment }
-            });
-            if (!children.length)
-                break;
-            allComments.push(...children);
-            frontier = children.map((c) => c._id);
-        }
-        const commentAttachments = allComments.flatMap((comment) => comment.attachments || []);
-        if (commentAttachments.length) {
-            await (0, s3_service_1.deleteFiles)({ urls: commentAttachments });
-        }
-        if (allComments.length) {
-            await this._commentRepo.deleteMany({
-                filter: { _id: { $in: allComments.map((c) => c._id) } }
-            });
-        }
-        const commentIds = allComments.map((comment) => comment._id);
-        await this._notificationRepo.deleteMany({
-            filter: { target_id: { $in: [post._id, ...commentIds] } }
-        });
         await this._postRepo.findOneAndDelete({
-            filter: { _id: post._id }
+            filter: { _id: post._id, paranoid: false }
         });
         return {
             message: "Post deleted successfully",

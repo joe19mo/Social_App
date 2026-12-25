@@ -54,12 +54,18 @@ userRouter.delete("/upload/files", authentication, Validation(UV.deleteFilesSche
 userRouter.delete("/upload/folder", authentication, US.deleteFolder);
 
 userRouter.delete("/freeze/{:userId}", authentication, Validation(UV.freezeAccountSchema), US.freezeAccount);
+userRouter.patch("/freeze/{:userId}", authentication, Validation(UV.freezeAccountSchema), US.freezeAccount);
 userRouter.patch(
     "/restore/:userId",
     authentication,
-    authorization([RoleEnum.admin]),
     Validation(UV.restoreAccountSchema),
     US.restoreAccount
+);
+userRouter.delete(
+    "/hard-delete/{:userId}",
+    authentication,
+    Validation(UV.freezeAccountSchema),
+    US.hardDeleteAccount
 );
 
 export default userRouter;

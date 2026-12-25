@@ -11,6 +11,10 @@ export interface INotification {
     is_seen: boolean;
     is_read: boolean;
     created_at: Date;
+    deletedAt?: Date;
+    deletedBy?: Types.ObjectId;
+    restoredAt?: Date;
+    restoredBy?: Types.ObjectId;
 }
 
 export type HNotificationDocument = HydratedDocument<INotification>;
@@ -54,7 +58,11 @@ const NotificationScheme = new mongoose.Schema<INotification>(
         created_at: {
             type: Date,
             default: Date.now
-        }
+        },
+        deletedAt: { type: Date },
+        deletedBy: { type: Schema.Types.ObjectId, ref: "User" },
+        restoredAt: { type: Date },
+        restoredBy: { type: Schema.Types.ObjectId, ref: "User" }
     },
     {
         timestamps: { createdAt: "created_at", updatedAt: false },
@@ -64,6 +72,22 @@ const NotificationScheme = new mongoose.Schema<INotification>(
 
 NotificationScheme.index({ recipient_id: 1, is_seen: 1, created_at: -1 });
 NotificationScheme.index({ recipient_id: 1, is_read: 1, created_at: -1 });
+
+NotificationScheme.pre(
+    ["find", "findOne", "findOneAndUpdate", "findOneAndDelete", "updateOne", "updateMany", "deleteOne", "deleteMany", "countDocuments"],
+    { document: false, query: true },
+    function () {
+        const query = this.getQuery() as Record<string, unknown>;
+        const { paranoid, ...rest } = query;
+        if (paranoid === false) {
+            this.setQuery({ ...rest });
+        } else if (rest.deletedAt === undefined) {
+            this.setQuery({ ...rest, deletedAt: { $exists: false } });
+        } else {
+            this.setQuery({ ...rest });
+        }
+    }
+);
 
 const NotificationModel =
     (mongoose.models.Notification as mongoose.Model<INotification>) ||

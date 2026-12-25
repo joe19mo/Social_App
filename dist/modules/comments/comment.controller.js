@@ -71,6 +71,9 @@ commentRouter.get("/:commentId/replies", authentication_1.authentication, (0, va
 commentRouter.get("/:commentId", authentication_1.authentication, (0, validation_1.Validation)(CV.commentIdSchema), comment_service_1.default.getSingleComment);
 commentRouter.patch("/update/:commentId", authentication_1.authentication, (0, multer_cloud_1.multer_cloud)({ storeType: multer_enum_1.Store_Enum.memory }).array("attachments", 5), (0, validation_1.Validation)(CV.updateCommentSchema), comment_service_1.default.updateComment);
 commentRouter.patch("/like/:commentId", authentication_1.authentication, (0, validation_1.Validation)(CV.likeCommentSchema), comment_service_1.default.likeComment);
+commentRouter.delete("/freeze/:commentId", authentication_1.authentication, (0, validation_1.Validation)(CV.commentIdSchema), comment_service_1.default.freezeComment);
+commentRouter.patch("/freeze/:commentId", authentication_1.authentication, (0, validation_1.Validation)(CV.commentIdSchema), comment_service_1.default.freezeComment);
+commentRouter.patch("/restore/:commentId", authentication_1.authentication, (0, validation_1.Validation)(CV.commentIdSchema), comment_service_1.default.restoreComment);
 commentRouter.patch("/:commentId", authentication_1.authentication, (0, multer_cloud_1.multer_cloud)({ storeType: multer_enum_1.Store_Enum.memory }).array("attachments", 5), (0, validation_1.Validation)(CV.updateCommentSchema), comment_service_1.default.updateComment);
 commentRouter.delete("/:commentId", authentication_1.authentication, (0, validation_1.Validation)(CV.commentIdSchema), comment_service_1.default.deleteComment);
 exports.default = commentRouter;

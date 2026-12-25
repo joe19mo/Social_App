@@ -43,7 +43,6 @@ const validation_1 = require("../../common/middleware/validation");
 const UV = __importStar(require("./user.validation"));
 const multer_cloud_1 = require("../../common/middleware/multer.cloud");
 const multer_enum_1 = require("../../common/enum/multer.enum");
-const user_enum_1 = require("../../common/enum/user.enum");
 const userRouter = (0, express_1.Router)();
 userRouter.get("/profile", authentication_1.authentication, user_service_1.default.getProfile);
 userRouter.get("/profile/:userId", authentication_1.authentication, (0, validation_1.Validation)(UV.userIdParamSchema), user_service_1.default.getPublicProfile);
@@ -62,5 +61,7 @@ userRouter.delete("/upload/file", authentication_1.authentication, user_service_
 userRouter.delete("/upload/files", authentication_1.authentication, (0, validation_1.Validation)(UV.deleteFilesSchema), user_service_1.default.deleteMultipleFiles);
 userRouter.delete("/upload/folder", authentication_1.authentication, user_service_1.default.deleteFolder);
 userRouter.delete("/freeze/{:userId}", authentication_1.authentication, (0, validation_1.Validation)(UV.freezeAccountSchema), user_service_1.default.freezeAccount);
-userRouter.patch("/restore/:userId", authentication_1.authentication, (0, authentication_1.authorization)([user_enum_1.RoleEnum.admin]), (0, validation_1.Validation)(UV.restoreAccountSchema), user_service_1.default.restoreAccount);
+userRouter.patch("/freeze/{:userId}", authentication_1.authentication, (0, validation_1.Validation)(UV.freezeAccountSchema), user_service_1.default.freezeAccount);
+userRouter.patch("/restore/:userId", authentication_1.authentication, (0, validation_1.Validation)(UV.restoreAccountSchema), user_service_1.default.restoreAccount);
+userRouter.delete("/hard-delete/{:userId}", authentication_1.authentication, (0, validation_1.Validation)(UV.freezeAccountSchema), user_service_1.default.hardDeleteAccount);
 exports.default = userRouter;

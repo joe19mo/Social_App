@@ -74,13 +74,30 @@ const NotificationScheme = new mongoose_1.default.Schema({
     created_at: {
         type: Date,
         default: Date.now
-    }
+    },
+    deletedAt: { type: Date },
+    deletedBy: { type: mongoose_1.Schema.Types.ObjectId, ref: "User" },
+    restoredAt: { type: Date },
+    restoredBy: { type: mongoose_1.Schema.Types.ObjectId, ref: "User" }
 }, {
     timestamps: { createdAt: "created_at", updatedAt: false },
     strictQuery: true
 });
 NotificationScheme.index({ recipient_id: 1, is_seen: 1, created_at: -1 });
 NotificationScheme.index({ recipient_id: 1, is_read: 1, created_at: -1 });
+NotificationScheme.pre(["find", "findOne", "findOneAndUpdate", "findOneAndDelete", "updateOne", "updateMany", "deleteOne", "deleteMany", "countDocuments"], { document: false, query: true }, function () {
+    const query = this.getQuery();
+    const { paranoid, ...rest } = query;
+    if (paranoid === false) {
+        this.setQuery({ ...rest });
+    }
+    else if (rest.deletedAt === undefined) {
+        this.setQuery({ ...rest, deletedAt: { $exists: false } });
+    }
+    else {
+        this.setQuery({ ...rest });
+    }
+});
 const NotificationModel = mongoose_1.default.models.Notification ||
     mongoose_1.default.model("Notification", NotificationScheme);
 exports.default = NotificationModel;

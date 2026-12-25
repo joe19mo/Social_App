@@ -32,6 +32,18 @@ postRouter.get(
 );
 
 postRouter.get(
+    "/frozen",
+    authentication,
+    AS.getFrozenPosts
+);
+
+postRouter.get(
+    "/archived",
+    authentication,
+    AS.getFrozenPosts
+);
+
+postRouter.get(
     "/:postId",
     authentication,
     Validation(PV.postIdSchema),
@@ -51,6 +63,27 @@ postRouter.patch(
     authentication,
     Validation(PV.likePostSchema),
     AS.likePost
+);
+
+postRouter.delete(
+    "/freeze/:postId",
+    authentication,
+    Validation(PV.postIdSchema),
+    AS.freezePost
+);
+
+postRouter.patch(
+    "/freeze/:postId",
+    authentication,
+    Validation(PV.postIdSchema),
+    AS.freezePost
+);
+
+postRouter.patch(
+    "/restore/:postId",
+    authentication,
+    Validation(PV.postIdSchema),
+    AS.restorePost
 );
 
 postRouter.patch(

@@ -108,6 +108,27 @@ commentRouter.patch(
     CS.likeComment
 );
 
+commentRouter.delete(
+    "/freeze/:commentId",
+    authentication,
+    Validation(CV.commentIdSchema),
+    CS.freezeComment
+);
+
+commentRouter.patch(
+    "/freeze/:commentId",
+    authentication,
+    Validation(CV.commentIdSchema),
+    CS.freezeComment
+);
+
+commentRouter.patch(
+    "/restore/:commentId",
+    authentication,
+    Validation(CV.commentIdSchema),
+    CS.restoreComment
+);
+
 commentRouter.patch(
     "/:commentId",
     authentication,

@@ -324,6 +324,20 @@ class UserService {
     });
     restoreAccount = (0, success_response_1.successResponse)(async (req, res, next) => {
         const { userId } = req.params;
+        const frozenUser = await this._userRepo.findOne({
+            filter: {
+                _id: userId,
+                paranoid: false,
+                deletedAt: { $exists: true }
+            }
+        });
+        if (!frozenUser) {
+            throw new globalErrorHandling_1.AppError("Frozen account not found", 404);
+        }
+        if (req.user.role !== user_enum_1.RoleEnum.admin &&
+            frozenUser.deletedBy?.toString() !== req.user._id.toString()) {
+            throw new globalErrorHandling_1.AppError("Not authorized to restore this account", 403);
+        }
         const user = await this._userRepo.findOneAndUpdate({
             filter: {
                 _id: userId,
@@ -336,13 +350,30 @@ class UserService {
                 $unset: { deletedAt: "", deletedBy: "" }
             }
         });
-        if (!user) {
-            throw new globalErrorHandling_1.AppError("Frozen account not found", 404);
-        }
         return {
             message: "Account restored successfully",
             statusCode: 200,
             data: { user }
+        };
+    });
+    hardDeleteAccount = (0, success_response_1.successResponse)(async (req, res, next) => {
+        const { userId } = req.params;
+        if (userId && userId !== req.user._id.toString() && req.user.role !== user_enum_1.RoleEnum.admin) {
+            throw new globalErrorHandling_1.AppError("Not authorized to permanently delete this account", 403);
+        }
+        const targetId = userId || req.user._id;
+        const deleted = await this._userRepo.findOneAndDelete({
+            filter: {
+                _id: targetId,
+                paranoid: false
+            }
+        });
+        if (!deleted) {
+            throw new globalErrorHandling_1.AppError("User not found", 404);
+        }
+        return {
+            message: "Account permanently deleted",
+            statusCode: 200
         };
     });
 }

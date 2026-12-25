@@ -4,6 +4,7 @@ import { GenerateHash } from "../../common/security/hash";
 import { Encrypt } from "../../common/security/encryption";
 import { eventEmitter } from "../../common/events/email.event";
 import { EventEnum } from "../../common/enum/event.enum";
+import { deleteFolderByPrefix } from "../../common/service/s3.service";
 
 export interface IUser {
     fName: string;
@@ -117,14 +118,134 @@ userSchema.post("save", function (doc, next) {
     next();
 });
 
-userSchema.pre(["find", "findOne", "findOneAndUpdate", "countDocuments"], function () {
-    const query = this.getQuery() as Record<string, unknown>;
-    const { paranoid, ...rest } = query;
-    if (paranoid === false) {
-        this.setQuery({ ...rest });
-    } else {
-        this.setQuery({ ...rest, deletedAt: { $exists: false } });
+userSchema.pre(
+    ["find", "findOne", "findOneAndUpdate", "findOneAndDelete", "updateOne", "updateMany", "deleteOne", "deleteMany", "countDocuments"],
+    { document: false, query: true },
+    function () {
+        const query = this.getQuery() as Record<string, unknown>;
+        const { paranoid, ...rest } = query;
+        if (paranoid === false) {
+            this.setQuery({ ...rest });
+        } else if (rest.deletedAt === undefined) {
+            this.setQuery({ ...rest, deletedAt: { $exists: false } });
+        } else {
+            this.setQuery({ ...rest });
+        }
     }
+);
+
+userSchema.post("findOneAndUpdate", async function (doc: HUserDocument | null, next) {
+    if (!doc) return next();
+
+    const update = this.getUpdate() as Record<string, unknown> | null;
+    const setObj = (update?.$set as Record<string, unknown> | undefined) || update;
+    const isFreezing = Boolean(setObj?.deletedAt);
+    const isRestoring = Boolean(setObj?.restoredAt);
+
+    const PostModelRef = mongoose.models.Post;
+    const CommentModelRef = mongoose.models.Comment;
+    const NotificationModelRef = mongoose.models.Notification;
+
+    try {
+        if (isFreezing) {
+            const freezePayload = {
+                $set: {
+                    deletedAt: doc.deletedAt || new Date(),
+                    deletedBy: doc.deletedBy || doc._id
+                },
+                $unset: { restoredAt: "", restoredBy: "" }
+            };
+
+            await Promise.all([
+                PostModelRef
+                    ? PostModelRef.updateMany({ createdBy: doc._id }, freezePayload)
+                    : Promise.resolve(),
+                CommentModelRef
+                    ? CommentModelRef.updateMany({ createdBy: doc._id }, freezePayload)
+                    : Promise.resolve(),
+                NotificationModelRef
+                    ? NotificationModelRef.updateMany(
+                          { $or: [{ recipient_id: doc._id }, { sender_id: doc._id }] },
+                          freezePayload
+                      )
+                    : Promise.resolve()
+            ]);
+        } else if (isRestoring) {
+            const restorePayload = {
+                $set: {
+                    restoredAt: doc.restoredAt || new Date(),
+                    restoredBy: doc.restoredBy || doc._id
+                },
+                $unset: { deletedAt: "", deletedBy: "" }
+            };
+
+            await Promise.all([
+                PostModelRef
+                    ? PostModelRef.updateMany(
+                          { createdBy: doc._id, paranoid: false, deletedAt: { $exists: true } } as Record<string, unknown>,
+                          restorePayload
+                      )
+                    : Promise.resolve(),
+                CommentModelRef
+                    ? CommentModelRef.updateMany(
+                          { createdBy: doc._id, paranoid: false, deletedAt: { $exists: true } } as Record<string, unknown>,
+                          restorePayload
+                      )
+                    : Promise.resolve(),
+                NotificationModelRef
+                    ? NotificationModelRef.updateMany(
+                          {
+                              $or: [{ recipient_id: doc._id }, { sender_id: doc._id }],
+                              paranoid: false,
+                              deletedAt: { $exists: true }
+                          } as Record<string, unknown>,
+                          restorePayload
+                      )
+                    : Promise.resolve()
+            ]);
+        }
+    } catch (error) {
+        console.error("Failed to cascade user soft-delete state:", error);
+    }
+
+    next();
+});
+
+userSchema.post("findOneAndDelete", async function (doc: HUserDocument | null, next) {
+    if (!doc) return next();
+
+    const UserModelRef = mongoose.models.User;
+    const PostModelRef = mongoose.models.Post;
+    const CommentModelRef = mongoose.models.Comment;
+    const NotificationModelRef = mongoose.models.Notification;
+
+    try {
+        await Promise.all([
+            UserModelRef
+                ? UserModelRef.updateMany(
+                      { friends: doc._id, paranoid: false } as Record<string, unknown>,
+                      { $pull: { friends: doc._id } }
+                  )
+                : Promise.resolve(),
+            PostModelRef
+                ? PostModelRef.deleteMany({ createdBy: doc._id, paranoid: false } as Record<string, unknown>)
+                : Promise.resolve(),
+            CommentModelRef
+                ? CommentModelRef.deleteMany({ createdBy: doc._id, paranoid: false } as Record<string, unknown>)
+                : Promise.resolve(),
+            NotificationModelRef
+                ? NotificationModelRef.deleteMany({
+                      $or: [{ recipient_id: doc._id }, { sender_id: doc._id }],
+                      paranoid: false
+                  } as Record<string, unknown>)
+                : Promise.resolve(),
+            deleteFolderByPrefix({ path: `users/${doc._id.toString()}` }).catch(() => undefined)
+        ]);
+    } catch (error) {
+        console.error("Failed to cleanup deleted user resources:", error);
+    }
+
+    next();
 });
 
 userSchema.pre("insertMany", async function (docs: IUser[]) {

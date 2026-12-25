@@ -406,6 +406,25 @@ class UserService {
     restoreAccount = successResponse(async (req: Request, res: Response, next: NextFunction) => {
         const { userId } = req.params as { userId: string };
 
+        const frozenUser = await this._userRepo.findOne({
+            filter: {
+                _id: userId,
+                paranoid: false,
+                deletedAt: { $exists: true }
+            }
+        });
+
+        if (!frozenUser) {
+            throw new AppError("Frozen account not found", 404);
+        }
+
+        if (
+            req.user.role !== RoleEnum.admin &&
+            frozenUser.deletedBy?.toString() !== req.user._id.toString()
+        ) {
+            throw new AppError("Not authorized to restore this account", 403);
+        }
+
         const user = await this._userRepo.findOneAndUpdate({
             filter: {
                 _id: userId,
@@ -419,14 +438,35 @@ class UserService {
             }
         });
 
-        if (!user) {
-            throw new AppError("Frozen account not found", 404);
-        }
-
         return {
             message: "Account restored successfully",
             statusCode: 200,
             data: { user }
+        };
+    });
+
+    hardDeleteAccount = successResponse(async (req: Request, res: Response, next: NextFunction) => {
+        const { userId } = req.params as { userId?: string };
+
+        if (userId && userId !== req.user._id.toString() && req.user.role !== RoleEnum.admin) {
+            throw new AppError("Not authorized to permanently delete this account", 403);
+        }
+
+        const targetId = userId || req.user._id;
+        const deleted = await this._userRepo.findOneAndDelete({
+            filter: {
+                _id: targetId,
+                paranoid: false
+            }
+        });
+
+        if (!deleted) {
+            throw new AppError("User not found", 404);
+        }
+
+        return {
+            message: "Account permanently deleted",
+            statusCode: 200
         };
     });
 }
